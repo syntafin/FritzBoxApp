@@ -1,0 +1,181 @@
+import { defineStore } from "pinia";
+import { invoke } from "@tauri-apps/api/core";
+
+export interface LoadedSettings {
+  host: string;
+  username: string;
+  useHttps: boolean;
+  acceptInvalidCerts: boolean;
+  minimizeToTray: boolean;
+  desktopNotifications: boolean;
+  hasStoredPassword: boolean;
+}
+
+export interface DeviceInfo {
+  modelName: string;
+  softwareVersion: string;
+  serialNumber: string | null;
+  uptimeSeconds: number | null;
+}
+
+export interface Tr064TestResult {
+  ok: boolean;
+  deviceInfo: DeviceInfo | null;
+  error: string | null;
+}
+
+export interface AhaTestResult {
+  ok: boolean;
+  authMode: string | null;
+  deviceCount: number | null;
+  error: string | null;
+}
+
+export interface ConnectionTestReport {
+  tr064: Tr064TestResult;
+  aha: AhaTestResult;
+}
+
+export const useConnectionStore = defineStore("connection", {
+  state: () => ({
+    host: "fritz.box",
+    username: "",
+    password: "",
+    useHttps: false,
+    acceptInvalidCerts: true,
+    minimizeToTray: true,
+    desktopNotifications: true,
+    autostartEnabled: false,
+    autostartBusy: false,
+    hasStoredPassword: false,
+
+    loadingSettings: false,
+    saving: false,
+    testing: false,
+    saveMessage: null as string | null,
+    errorMessage: null as string | null,
+    testReport: null as ConnectionTestReport | null,
+  }),
+
+  actions: {
+    async loadSettings() {
+      this.loadingSettings = true;
+      this.errorMessage = null;
+      try {
+        const loaded = await invoke<LoadedSettings>("load_connection_settings");
+        this.host = loaded.host;
+        this.username = loaded.username;
+        this.useHttps = loaded.useHttps;
+        this.acceptInvalidCerts = loaded.acceptInvalidCerts;
+        this.minimizeToTray = loaded.minimizeToTray;
+        this.desktopNotifications = loaded.desktopNotifications;
+        this.hasStoredPassword = loaded.hasStoredPassword;
+        try {
+          this.autostartEnabled = await invoke<boolean>("get_autostart_enabled");
+        } catch {
+          this.autostartEnabled = false;
+        }
+      } catch (err) {
+        this.errorMessage = String(err);
+      } finally {
+        this.loadingSettings = false;
+      }
+    },
+
+    async saveSettings() {
+      this.saving = true;
+      this.saveMessage = null;
+      this.errorMessage = null;
+      try {
+        const saved = await invoke<LoadedSettings>("save_connection_settings", {
+          payload: {
+            host: this.host,
+            username: this.username,
+            password: this.password,
+            useHttps: this.useHttps,
+            acceptInvalidCerts: this.acceptInvalidCerts,
+            minimizeToTray: this.minimizeToTray,
+            desktopNotifications: this.desktopNotifications,
+          },
+        });
+        this.host = saved.host;
+        this.username = saved.username;
+        this.useHttps = saved.useHttps;
+        this.acceptInvalidCerts = saved.acceptInvalidCerts;
+        this.minimizeToTray = saved.minimizeToTray;
+        this.desktopNotifications = saved.desktopNotifications;
+        this.hasStoredPassword = saved.hasStoredPassword;
+        this.password = "";
+        this.saveMessage = "Verbindungsdaten gespeichert (Passwort im Windows-Tresor).";
+      } catch (err) {
+        this.errorMessage = String(err);
+      } finally {
+        this.saving = false;
+      }
+    },
+
+    async clearPassword() {
+      this.errorMessage = null;
+      this.saveMessage = null;
+      try {
+        await invoke("clear_stored_password");
+        this.hasStoredPassword = false;
+        this.password = "";
+        this.saveMessage = "Gespeichertes Passwort aus dem Windows-Tresor entfernt.";
+      } catch (err) {
+        this.errorMessage = String(err);
+      }
+    },
+
+    async runConnectionTest() {
+      this.testing = true;
+      this.errorMessage = null;
+      try {
+        this.testReport = await invoke<ConnectionTestReport>("test_fritz_connection", {
+          payload: {
+            host: this.host,
+            username: this.username,
+            password: this.password,
+            useHttps: this.useHttps,
+            acceptInvalidCerts: this.acceptInvalidCerts,
+            minimizeToTray: this.minimizeToTray,
+            desktopNotifications: this.desktopNotifications,
+          },
+        });
+      } catch (err) {
+        this.errorMessage = String(err);
+        this.testReport = null;
+      } finally {
+        this.testing = false;
+      }
+    },
+
+    async sendTestNotification() {
+      this.errorMessage = null;
+      this.saveMessage = null;
+      try {
+        await invoke("send_test_notification");
+        this.saveMessage = "Test-Benachrichtigung an Windows gesendet.";
+      } catch (err) {
+        this.errorMessage = String(err);
+      }
+    },
+
+    async toggleAutostart(enabled: boolean) {
+      this.autostartBusy = true;
+      this.errorMessage = null;
+      try {
+        this.autostartEnabled = await invoke<boolean>("set_autostart_enabled", {
+          enabled,
+        });
+        this.saveMessage = this.autostartEnabled
+          ? "Windows-Autostart aktiviert."
+          : "Windows-Autostart deaktiviert.";
+      } catch (err) {
+        this.errorMessage = String(err);
+      } finally {
+        this.autostartBusy = false;
+      }
+    },
+  },
+});

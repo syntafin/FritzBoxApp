@@ -1,0 +1,16 @@
+# Build outputs
+/target
+/dist
+/node_modules
+
+# Tauri & IDE
+/src-tauri/target
+*.local
+.DS_Store
+Thumbs.db
+
+# Local database / secrets
+*.db
+*.db-shm
+*.db-wal
+.env
