@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, shallowRef } from "vue";
 import { check as checkAppUpdate, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { useFritzStore } from "../stores/fritz";
@@ -16,7 +16,7 @@ const appUpdateChecking = ref(false);
 const appUpdateInstalling = ref(false);
 const appUpdateMessage = ref<string | null>(null);
 const appUpdateError = ref<string | null>(null);
-const availableAppUpdate = ref<Update | null>(null);
+const availableAppUpdate = shallowRef<Update | null>(null);
 
 async function runAppUpdateCheck() {
   appUpdateChecking.value = true;
@@ -45,13 +45,30 @@ async function runAppUpdateCheck() {
 }
 
 async function installAppUpdate() {
-  if (!availableAppUpdate.value) return;
+  const update = availableAppUpdate.value;
+  if (!update) return;
   appUpdateInstalling.value = true;
   appUpdateError.value = null;
+  appUpdateMessage.value = `Lade Version ${update.version} herunter...`;
   try {
-    await availableAppUpdate.value.downloadAndInstall();
+    let downloaded = 0;
+    let contentLength = 0;
+    await update.downloadAndInstall((event) => {
+      if (event.event === "Started") {
+        contentLength = event.data.contentLength ?? 0;
+      } else if (event.event === "Progress") {
+        downloaded += event.data.chunkLength;
+        if (contentLength > 0) {
+          const pct = Math.min(100, Math.round((downloaded / contentLength) * 100));
+          appUpdateMessage.value = `Lade Version ${update.version} herunter (${pct} %)...`;
+        }
+      } else if (event.event === "Finished") {
+        appUpdateMessage.value = "Download abgeschlossen – installiere Update...";
+      }
+    });
     await relaunch();
   } catch (err) {
+    appUpdateMessage.value = null;
     appUpdateError.value = `Installation fehlgeschlagen: ${String(err)}`;
   } finally {
     appUpdateInstalling.value = false;
@@ -197,12 +214,12 @@ function refreshAll() {
         </div>
       </div>
 
-      <div v-if="appUpdateMessage" class="notice ok" role="status" style="margin-bottom: 0">
-        {{ appUpdateMessage }}
+      <div v-if="appUpdateError" class="notice error" role="alert" style="margin-bottom: 0">
+        {{ appUpdateError }}
       </div>
 
-      <div v-else-if="appUpdateError" class="notice error" role="alert" style="margin-bottom: 0">
-        {{ appUpdateError }}
+      <div v-else-if="appUpdateMessage" class="notice ok" role="status" style="margin-bottom: 0">
+        {{ appUpdateMessage }}
       </div>
 
       <p v-else class="empty-state">
