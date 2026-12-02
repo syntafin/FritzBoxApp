@@ -6,7 +6,11 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-pub use history::{HistoryPoint, HistoryRange, HistoryResponse, ThroughputStore};
+pub use history::{
+    DevicePresence, DslHistoryPoint, HistoryPoint, HistoryRange, HistoryResponse, HostSnapshot,
+    SmartHomeHistoryPoint, SmartHomeSampleInput, ThroughputStore, VolumeHistoryResponse,
+    VolumePoint,
+};
 
 #[derive(Debug, Error)]
 pub enum StoreError {
@@ -38,6 +42,10 @@ pub struct ConnectionSettings {
     pub minimize_to_tray: bool,
     #[serde(default = "default_true")]
     pub desktop_notifications: bool,
+    #[serde(default)]
+    pub collector_url: String,
+    #[serde(default)]
+    pub collector_token: String,
 }
 
 impl Default for ConnectionSettings {
@@ -49,6 +57,8 @@ impl Default for ConnectionSettings {
             accept_invalid_certs: true,
             minimize_to_tray: true,
             desktop_notifications: true,
+            collector_url: String::new(),
+            collector_token: String::new(),
         }
     }
 }

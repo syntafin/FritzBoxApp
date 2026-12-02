@@ -1,0 +1,13 @@
+services:
+  fritz-collector:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    container_name: fritzbox-collector
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    env_file:
+      - ./collector.env
+    volumes:
+      - ./server/data:/data

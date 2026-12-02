@@ -99,6 +99,8 @@ export const useTelephonyStore = defineStore("telephony", {
     audioLoadingKey: null as string | null,
     tamActionKey: null as string | null,
     tamBulkBusy: false,
+    blockingNumber: null as string | null,
+    blockStatus: null as { ok: boolean; message: string } | null,
 
     callmonitorStatus: {
       connected: false,
@@ -336,6 +338,25 @@ export const useTelephonyStore = defineStore("telephony", {
         await this.fetchTam();
       } finally {
         this.tamBulkBusy = false;
+      }
+    },
+
+    async blockPhoneNumber(number: string, label: string) {
+      this.blockingNumber = number;
+      this.blockStatus = null;
+      try {
+        await invoke("block_phone_number", { number, label });
+        this.blockStatus = {
+          ok: true,
+          message: `Rufnummer ${number} wurde zur FRITZ!Box-Rufsperre hinzugefügt.`,
+        };
+      } catch (err) {
+        this.blockStatus = {
+          ok: false,
+          message: `Rufsperre fehlgeschlagen: ${String(err)}`,
+        };
+      } finally {
+        this.blockingNumber = null;
       }
     },
   },

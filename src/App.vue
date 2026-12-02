@@ -4,6 +4,7 @@ import { useConnectionStore } from "./stores/connection";
 import { useFritzStore } from "./stores/fritz";
 import { useTelephonyStore } from "./stores/telephony";
 import { useThemeStore, type ThemePreference } from "./stores/theme";
+import OverviewView from "./views/OverviewView.vue";
 import InternetView from "./views/InternetView.vue";
 import HostsView from "./views/HostsView.vue";
 import SmartHomeView from "./views/SmartHomeView.vue";
@@ -11,15 +12,16 @@ import TelephonyView from "./views/TelephonyView.vue";
 import SystemView from "./views/SystemView.vue";
 import ConnectionView from "./views/ConnectionView.vue";
 
-type NavKey = "internet" | "hosts" | "smarthome" | "telephony" | "system" | "connection";
+type NavKey = "overview" | "internet" | "hosts" | "smarthome" | "telephony" | "system" | "connection";
 
-const activeView = ref<NavKey>("internet");
+const activeView = ref<NavKey>("overview");
 const connection = useConnectionStore();
 const fritz = useFritzStore();
 const telephony = useTelephonyStore();
 const theme = useThemeStore();
 
 const navItems: { key: NavKey; label: string }[] = [
+  { key: "overview", label: "Übersicht" },
   { key: "internet", label: "Internet" },
   { key: "hosts", label: "Heimnetz" },
   { key: "smarthome", label: "Smart Home" },
@@ -117,7 +119,8 @@ function openConnection() {
     </aside>
 
     <main class="content">
-      <InternetView v-if="activeView === 'internet'" @open-connection="openConnection" />
+      <OverviewView v-if="activeView === 'overview'" @navigate="(t) => (activeView = t)" />
+      <InternetView v-else-if="activeView === 'internet'" @open-connection="openConnection" />
       <HostsView v-else-if="activeView === 'hosts'" @open-connection="openConnection" />
       <SmartHomeView v-else-if="activeView === 'smarthome'" @open-connection="openConnection" />
       <TelephonyView v-else-if="activeView === 'telephony'" @open-connection="openConnection" />

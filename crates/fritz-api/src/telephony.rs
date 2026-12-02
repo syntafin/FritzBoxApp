@@ -200,6 +200,49 @@ impl Tr064Client {
         .await?;
         Ok(())
     }
+
+    /// Adds a phone number to the FRITZ!Box incoming call barring list (`SetCallBarringEntry`).
+    pub async fn block_phone_number(&self, number: &str, label: &str) -> Result<()> {
+        let num = number.trim();
+        if num.is_empty() {
+            return Err(FritzError::InvalidConfig(
+                "Rufnummer darf nicht leer sein.".into(),
+            ));
+        }
+        let name = if label.trim().is_empty() {
+            format!("Gesperrt ({num})")
+        } else {
+            label.trim().to_string()
+        };
+
+        let contact_xml = format!(
+            "<contact><category>0</category><person><realName>{}</realName></person><telephony><number type=\"home\">{}</number></telephony></contact>",
+            xml_escape(&name),
+            xml_escape(num)
+        );
+        let args = format!(
+            "<NewPhonebookEntryData>{}</NewPhonebookEntryData>",
+            xml_escape(&contact_xml)
+        );
+
+        self.soap_call(
+            "/upnp/control/x_contact",
+            "urn:dslforum-org:service:X_AVM-DE_OnTel:1",
+            "SetCallBarringEntry",
+            &args,
+        )
+        .await?;
+        Ok(())
+    }
+}
+
+fn xml_escape(input: &str) -> String {
+    input
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
 }
 
 fn extract_tag(xml: &str, tag: &str) -> Option<String> {

@@ -16,6 +16,7 @@ const callSearch = ref("");
 const contactSearch = ref("");
 const confirmDeleteKey = ref<string | null>(null);
 const confirmDeleteAllTam = ref(false);
+const confirmBlockNumber = ref<string | null>(null);
 
 onMounted(() => {
   tel.startCallMonitorListeners();
@@ -216,6 +217,15 @@ function refreshCurrentTab() {
 
     <!-- Tab 1: Call List -->
     <section v-if="activeTab === 'calls'" class="panel">
+      <div
+        v-if="tel.blockStatus"
+        class="notice"
+        :class="tel.blockStatus.ok ? 'ok' : 'error'"
+        role="status"
+      >
+        {{ tel.blockStatus.message }}
+      </div>
+
       <div v-if="tel.callsError" class="notice error" role="alert">
         <div>Anrufliste konnte nicht geladen werden: {{ tel.callsError }}</div>
         <div class="notice-actions">
@@ -285,6 +295,7 @@ function refreshCurrentTab() {
               <th>Datum</th>
               <th>Dauer</th>
               <th>Gerät</th>
+              <th>Aktion</th>
             </tr>
           </thead>
           <tbody>
@@ -318,6 +329,46 @@ function refreshCurrentTab() {
               <td class="tabular">{{ call.date }}</td>
               <td class="tabular">{{ call.duration || "0:00" }}</td>
               <td>{{ call.device || "Nicht gemeldet" }}</td>
+              <td>
+                <template
+                  v-if="
+                    (call.callType === 'incoming' ||
+                      call.callType === 'missed' ||
+                      call.callType === 'rejected') &&
+                    call.caller
+                  "
+                >
+                  <div v-if="confirmBlockNumber === call.caller" class="actions">
+                    <button
+                      type="button"
+                      class="small primary"
+                      :disabled="tel.blockingNumber === call.caller"
+                      @click="
+                        confirmBlockNumber = null;
+                        tel.blockPhoneNumber(call.caller, call.name);
+                      "
+                    >
+                      Wirklich sperren
+                    </button>
+                    <button
+                      type="button"
+                      class="small"
+                      @click="confirmBlockNumber = null"
+                    >
+                      Abbrechen
+                    </button>
+                  </div>
+                  <button
+                    v-else
+                    type="button"
+                    class="small"
+                    :disabled="tel.blockingNumber === call.caller"
+                    @click="confirmBlockNumber = call.caller"
+                  >
+                    Sperren
+                  </button>
+                </template>
+              </td>
             </tr>
           </tbody>
         </table>

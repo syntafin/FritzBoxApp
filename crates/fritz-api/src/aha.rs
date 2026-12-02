@@ -26,6 +26,7 @@ pub struct SmartHomeDevice {
     pub power_watts: Option<f32>,
     pub energy_kwh: Option<f32>,
     pub voltage_volts: Option<f32>,
+    pub has_thermostat: bool,
     pub target_temp_celsius: Option<f32>,
     pub battery_percent: Option<u8>,
     pub battery_low: bool,
@@ -198,6 +199,52 @@ impl AhaClient {
         }
     }
 
+    /// Sets the target temperature on a DECT thermostat (`sethkrtsoll`).
+    /// Valid range is 8.0–28.0 °C in 0.5 °C steps (values < 8.0 turn heating off = 253).
+    pub async fn set_thermostat_target_with_sid(
+        &self,
+        sid: &str,
+        ain: &str,
+        temp_celsius: f32,
+    ) -> Result<f32> {
+        let clean_ain: String = ain.chars().filter(|c| !c.is_whitespace()).collect();
+        if clean_ain.is_empty() {
+            return Err(FritzError::InvalidConfig("AIN darf nicht leer sein.".into()));
+        }
+
+        let (param, effective_temp) = if temp_celsius < 8.0 {
+            (253u16, 0.0f32)
+        } else {
+            let clamped = temp_celsius.clamp(8.0, 28.0);
+            let half_steps = (clamped * 2.0).round() as u16;
+            (half_steps, half_steps as f32 / 2.0)
+        };
+
+        let url = format!(
+            "{}/webservices/homeautoswitch.lua?switchcmd=sethkrtsoll&ain={clean_ain}&param={param}&sid={sid}",
+            self.config.aha_base_url()
+        );
+
+        let resp = self.http.get(&url).send().await?;
+        let status = resp.status();
+        let body = resp.text().await?;
+
+        if status == StatusCode::FORBIDDEN || status == StatusCode::UNAUTHORIZED {
+            return Err(FritzError::AuthFailed(
+                "AHA-Sitzung abgelaufen oder fehlende Berechtigung.".into(),
+            ));
+        }
+
+        if !status.is_success() {
+            return Err(FritzError::HttpStatus {
+                status: status.as_u16(),
+                body: body.chars().take(240).collect(),
+            });
+        }
+
+        Ok(effective_temp)
+    }
+
     /// Downloads binary bytes (such as TAM voice messages) from a FRITZ!Box path using a valid SID.
     pub async fn download_bytes_with_sid(&self, sid: &str, path: &str) -> Result<Vec<u8>> {
         let trimmed = path.trim();
@@ -313,9 +360,9 @@ fn parse_device_list_infos(xml: &str) -> Result<Vec<SmartHomeDevice>> {
             };
 
         // Thermostat target temperature (0.5 °C steps; 253 = off, 254 = on)
-        let target_temp_celsius = node
-            .children()
-            .find(|c| c.has_tag_name("hkr"))
+        let hkr_node = node.children().find(|c| c.has_tag_name("hkr"));
+        let has_thermostat = hkr_node.is_some();
+        let target_temp_celsius = hkr_node
             .and_then(|hkr| child_text(hkr, "tsoll"))
             .and_then(|v| v.parse::<u16>().ok())
             .filter(|&v| v >= 16 && v <= 56)
@@ -337,6 +384,7 @@ fn parse_device_list_infos(xml: &str) -> Result<Vec<SmartHomeDevice>> {
             power_watts,
             energy_kwh,
             voltage_volts,
+            has_thermostat,
             target_temp_celsius,
             battery_percent,
             battery_low,

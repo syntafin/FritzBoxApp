@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { useFritzStore } from "../stores/fritz";
-import { formatInterfaceLabel } from "../utils/format";
+import { formatInterfaceLabel, formatUptime } from "../utils/format";
 
 const emit = defineEmits<{
   (e: "open-connection"): void;
@@ -20,7 +20,23 @@ onMounted(() => {
   if (fritz.wlanNetworks.length === 0 && !fritz.wlanLoading) {
     fritz.fetchWlanNetworks();
   }
+  fritz.fetchDevicePresence();
 });
+
+const presenceByMac = computed(() => {
+  const map = new Map<string, number>();
+  for (const p of fritz.devicePresence) {
+    map.set(p.mac.toUpperCase(), p.totalOnlineSecs);
+  }
+  return map;
+});
+
+function onlineTimeLabel(mac: string): string | null {
+  if (!mac) return null;
+  const secs = presenceByMac.value.get(mac.toUpperCase());
+  if (!secs || secs < 60) return null;
+  return formatUptime(secs);
+}
 
 const filteredHosts = computed(() => {
   const q = searchQuery.value.trim().toLowerCase();
@@ -35,6 +51,8 @@ const filteredHosts = computed(() => {
       host.name.toLowerCase().includes(q) ||
       host.ipAddress.toLowerCase().includes(q) ||
       host.macAddress.toLowerCase().includes(q) ||
+      (host.meshParent || "").toLowerCase().includes(q) ||
+      (host.wifiBand || "").toLowerCase().includes(q) ||
       formatInterfaceLabel(host.interfaceType).toLowerCase().includes(q)
     );
   });
@@ -43,6 +61,7 @@ const filteredHosts = computed(() => {
 function refreshAll() {
   fritz.fetchHosts();
   fritz.fetchWlanNetworks();
+  fritz.fetchDevicePresence();
 }
 </script>
 
@@ -204,9 +223,9 @@ function refreshAll() {
               <th>Gerät</th>
               <th>Status</th>
               <th>IP-Adresse</th>
-              <th>Verbindung</th>
-              <th>MAC-Adresse</th>
-              <th>Aktion</th>
+              <th>Verbindung & Mesh</th>
+              <th>MAC / Online-Zeit</th>
+              <th>Aktionen</th>
             </tr>
           </thead>
           <tbody>
@@ -216,6 +235,9 @@ function refreshAll() {
                 <span v-if="host.isGuest" class="status-tag neutral" style="margin-left: 0.4rem">
                   Gast
                 </span>
+                <span v-if="host.disallowed" class="status-tag error" style="margin-left: 0.4rem">
+                  Gesperrt
+                </span>
               </td>
               <td>
                 <span class="status-tag" :class="host.active ? 'ok' : 'neutral'">
@@ -224,21 +246,49 @@ function refreshAll() {
               </td>
               <td class="tabular">{{ host.ipAddress || "Keine IP" }}</td>
               <td class="tabular">
-                {{ formatInterfaceLabel(host.interfaceType) }}
-                <span v-if="host.speedMbps" style="color: var(--text-muted)">
-                  ({{ host.speedMbps }} Mbit/s)
-                </span>
+                <div>
+                  {{ formatInterfaceLabel(host.interfaceType) }}
+                  <span v-if="host.wifiBand" style="color: var(--text-muted)">
+                    · {{ host.wifiBand }}
+                  </span>
+                  <span v-if="host.rxSpeedMbps || host.txSpeedMbps" style="color: var(--text-muted)">
+                    (↓{{ host.rxSpeedMbps ?? "–" }} / ↑{{ host.txSpeedMbps ?? "–" }} Mbit/s)
+                  </span>
+                  <span v-else-if="host.speedMbps" style="color: var(--text-muted)">
+                    ({{ host.speedMbps }} Mbit/s)
+                  </span>
+                </div>
+                <div v-if="host.meshParent" class="field-hint">
+                  via {{ host.meshParent }}
+                </div>
               </td>
-              <td class="tabular">{{ host.macAddress || "Nicht gemeldet" }}</td>
+              <td class="tabular">
+                <div>{{ host.macAddress || "Nicht gemeldet" }}</div>
+                <div v-if="onlineTimeLabel(host.macAddress)" class="field-hint">
+                  Erfasst: {{ onlineTimeLabel(host.macAddress) }}
+                </div>
+              </td>
               <td>
-                <button
-                  v-if="host.macAddress"
-                  type="button"
-                  class="small"
-                  @click="fritz.wakeHost(host.macAddress, host.name)"
-                >
-                  Aufwecken (WoL)
-                </button>
+                <div class="actions">
+                  <button
+                    v-if="host.macAddress"
+                    type="button"
+                    class="small"
+                    @click="fritz.wakeHost(host.macAddress, host.name)"
+                  >
+                    WoL
+                  </button>
+                  <button
+                    v-if="host.ipAddress"
+                    type="button"
+                    class="small"
+                    :class="host.disallowed ? 'primary' : ''"
+                    :disabled="fritz.hostActionIp === host.ipAddress"
+                    @click="fritz.toggleHostWanAccess(host.ipAddress, !host.disallowed, host.name)"
+                  >
+                    {{ host.disallowed ? "Freigeben" : "Sperren" }}
+                  </button>
+                </div>
               </td>
             </tr>
           </tbody>

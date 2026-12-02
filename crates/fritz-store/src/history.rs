@@ -41,6 +41,80 @@ impl HistoryRange {
             HistoryRange::Year => 3 * 86_400,    // 3-day buckets (up to 122 points)
         }
     }
+
+    fn volume_bucket_secs(self) -> i64 {
+        match self {
+            HistoryRange::Day => 3600,           // hourly bars (up to 24)
+            HistoryRange::Week => 86_400,        // daily bars (up to 7)
+            HistoryRange::Month => 86_400,       // daily bars (up to 30)
+            HistoryRange::ThreeMonths => 3 * 86_400,
+            HistoryRange::Year => 15 * 86_400,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VolumePoint {
+    pub timestamp_sec: i64,
+    pub down_bytes: u64,
+    pub up_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VolumeHistoryResponse {
+    pub range: HistoryRange,
+    pub points: Vec<VolumePoint>,
+    pub total_down_bytes: u64,
+    pub total_up_bytes: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct HostSnapshot {
+    pub mac: String,
+    pub name: String,
+    pub ip_address: String,
+    pub active: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DevicePresence {
+    pub mac: String,
+    pub name: String,
+    pub ip_address: String,
+    pub first_seen_ts: i64,
+    pub last_seen_ts: i64,
+    pub total_online_secs: u64,
+    pub is_active: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct SmartHomeSampleInput {
+    pub ain: String,
+    pub temp_c: Option<f32>,
+    pub power_w: Option<f32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SmartHomeHistoryPoint {
+    pub timestamp_sec: i64,
+    pub avg_temp_c: Option<f32>,
+    pub avg_power_w: Option<f32>,
+    pub max_power_w: Option<f32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DslHistoryPoint {
+    pub timestamp_sec: i64,
+    pub down_curr_kbps: u64,
+    pub up_curr_kbps: u64,
+    pub down_snr_db: Option<f32>,
+    pub up_snr_db: Option<f32>,
+    pub crc_errors: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -100,6 +174,46 @@ impl ThroughputStore {
                  down_max INTEGER NOT NULL,
                  up_sum INTEGER NOT NULL,
                  up_max INTEGER NOT NULL
+             );
+
+             CREATE TABLE IF NOT EXISTS volume_hourly (
+                 bucket_ts INTEGER PRIMARY KEY,
+                 down_bytes INTEGER NOT NULL,
+                 up_bytes INTEGER NOT NULL
+             );
+
+             CREATE TABLE IF NOT EXISTS volume_counter_state (
+                 id INTEGER PRIMARY KEY CHECK (id = 1),
+                 last_ts INTEGER NOT NULL,
+                 last_rx_total INTEGER NOT NULL,
+                 last_tx_total INTEGER NOT NULL
+             );
+
+             CREATE TABLE IF NOT EXISTS device_presence (
+                 mac TEXT PRIMARY KEY,
+                 name TEXT NOT NULL,
+                 ip_address TEXT NOT NULL,
+                 first_seen_ts INTEGER NOT NULL,
+                 last_seen_ts INTEGER NOT NULL,
+                 total_online_secs INTEGER NOT NULL,
+                 last_active INTEGER NOT NULL
+             );
+
+             CREATE TABLE IF NOT EXISTS smarthome_history (
+                 ain TEXT NOT NULL,
+                 ts_sec INTEGER NOT NULL,
+                 temp_c REAL,
+                 power_w REAL,
+                 PRIMARY KEY (ain, ts_sec)
+             );
+
+             CREATE TABLE IF NOT EXISTS dsl_history (
+                 ts_sec INTEGER PRIMARY KEY,
+                 down_curr_kbps INTEGER NOT NULL,
+                 up_curr_kbps INTEGER NOT NULL,
+                 down_snr_db REAL,
+                 up_snr_db REAL,
+                 crc_errors INTEGER
              );",
         )?;
 
@@ -262,6 +376,381 @@ impl ThroughputStore {
             total_samples,
         })
     }
+
+    /// Tracks cumulative 64-bit FRITZ!Box WAN byte counters and stores hourly volume deltas.
+    /// Automatically detects counter resets (e.g. router reboot or reconnect) and distributes
+    /// multi-hour gaps evenly across spanned hours.
+    pub fn record_volume_counters(
+        &self,
+        ts_sec: i64,
+        total_rx_bytes: u64,
+        total_tx_bytes: u64,
+    ) -> Result<()> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+
+        let prev: Option<(i64, u64, u64)> = {
+            let mut stmt = conn.prepare(
+                "SELECT last_ts, last_rx_total, last_tx_total FROM volume_counter_state WHERE id = 1",
+            )?;
+            let mut rows = stmt.query([])?;
+            if let Some(row) = rows.next()? {
+                Some((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?.max(0) as u64,
+                    row.get::<_, i64>(2)?.max(0) as u64,
+                ))
+            } else {
+                None
+            }
+        };
+
+        if let Some((last_ts, last_rx, last_tx)) = prev {
+            let rx_delta = if total_rx_bytes >= last_rx {
+                total_rx_bytes - last_rx
+            } else {
+                total_rx_bytes
+            };
+            let tx_delta = if total_tx_bytes >= last_tx {
+                total_tx_bytes - last_tx
+            } else {
+                total_tx_bytes
+            };
+
+            if rx_delta > 0 || tx_delta > 0 {
+                let prev_hour = (last_ts / HOUR_SECS) * HOUR_SECS;
+                let cur_hour = (ts_sec / HOUR_SECS) * HOUR_SECS;
+                let spanned_hours = if cur_hour > prev_hour {
+                    ((cur_hour - prev_hour) / HOUR_SECS).min(720)
+                } else {
+                    1
+                };
+
+                if spanned_hours <= 1 {
+                    conn.execute(
+                        "INSERT INTO volume_hourly (bucket_ts, down_bytes, up_bytes)
+                         VALUES (?1, ?2, ?3)
+                         ON CONFLICT(bucket_ts) DO UPDATE SET
+                             down_bytes = down_bytes + excluded.down_bytes,
+                             up_bytes = up_bytes + excluded.up_bytes",
+                        params![cur_hour, rx_delta as i64, tx_delta as i64],
+                    )?;
+                } else {
+                    let count = spanned_hours as u64;
+                    let rx_per = rx_delta / count;
+                    let tx_per = tx_delta / count;
+                    let rx_rem = rx_delta % count;
+                    let tx_rem = tx_delta % count;
+
+                    for step in 1..=spanned_hours {
+                        let bucket = cur_hour - (spanned_hours - step) * HOUR_SECS;
+                        let is_last = step == spanned_hours;
+                        let d_rx = rx_per + if is_last { rx_rem } else { 0 };
+                        let d_tx = tx_per + if is_last { tx_rem } else { 0 };
+                        conn.execute(
+                            "INSERT INTO volume_hourly (bucket_ts, down_bytes, up_bytes)
+                             VALUES (?1, ?2, ?3)
+                             ON CONFLICT(bucket_ts) DO UPDATE SET
+                                 down_bytes = down_bytes + excluded.down_bytes,
+                                 up_bytes = up_bytes + excluded.up_bytes",
+                            params![bucket, d_rx as i64, d_tx as i64],
+                        )?;
+                    }
+                }
+            }
+        }
+
+        conn.execute(
+            "INSERT INTO volume_counter_state (id, last_ts, last_rx_total, last_tx_total)
+             VALUES (1, ?1, ?2, ?3)
+             ON CONFLICT(id) DO UPDATE SET
+                 last_ts = excluded.last_ts,
+                 last_rx_total = excluded.last_rx_total,
+                 last_tx_total = excluded.last_tx_total",
+            params![ts_sec, total_rx_bytes as i64, total_tx_bytes as i64],
+        )?;
+
+        Ok(())
+    }
+
+    pub fn query_volume_history(&self, range: HistoryRange) -> Result<VolumeHistoryResponse> {
+        let now_sec = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        self.query_volume_history_at(range, now_sec)
+    }
+
+    pub fn query_volume_history_at(
+        &self,
+        range: HistoryRange,
+        now_sec: i64,
+    ) -> Result<VolumeHistoryResponse> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        let start_sec = now_sec - range.window_secs();
+        let bucket = range.volume_bucket_secs();
+
+        let mut stmt = conn.prepare(
+            "SELECT
+                (bucket_ts / ?1) * ?1 AS b,
+                SUM(down_bytes) AS d_sum,
+                SUM(up_bytes) AS u_sum
+             FROM volume_hourly
+             WHERE bucket_ts >= ?2
+             GROUP BY b
+             ORDER BY b ASC",
+        )?;
+
+        let points = stmt
+            .query_map(params![bucket, start_sec], |row| {
+                Ok(VolumePoint {
+                    timestamp_sec: row.get(0)?,
+                    down_bytes: row.get::<_, i64>(1)?.max(0) as u64,
+                    up_bytes: row.get::<_, i64>(2)?.max(0) as u64,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+
+        let total_down_bytes: u64 = points.iter().map(|p| p.down_bytes).sum();
+        let total_up_bytes: u64 = points.iter().map(|p| p.up_bytes).sum();
+
+        Ok(VolumeHistoryResponse {
+            range,
+            points,
+            total_down_bytes,
+            total_up_bytes,
+        })
+    }
+
+    /// Updates tracked device presence/online durations and returns any newly discovered active MACs
+    /// (after the initial baseline snapshot).
+    pub fn record_hosts_snapshot(
+        &self,
+        ts_sec: i64,
+        hosts: &[HostSnapshot],
+    ) -> Result<Vec<HostSnapshot>> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        let existing_count: i64 =
+            conn.query_row("SELECT COUNT(*) FROM device_presence", [], |r| r.get(0))?;
+        let had_existing = existing_count > 0;
+
+        let mut newly_discovered = Vec::new();
+
+        for host in hosts {
+            let mac = host.mac.trim().to_uppercase();
+            if mac.is_empty() {
+                continue;
+            }
+
+            let existing: Option<(i64, i64, i64)> = {
+                let mut stmt = conn.prepare(
+                    "SELECT last_seen_ts, total_online_secs, last_active FROM device_presence WHERE mac = ?1",
+                )?;
+                let mut rows = stmt.query(params![mac])?;
+                if let Some(row) = rows.next()? {
+                    Some((row.get(0)?, row.get(1)?, row.get(2)?))
+                } else {
+                    None
+                }
+            };
+
+            let active_flag = if host.active { 1i64 } else { 0i64 };
+
+            if let Some((last_seen_ts, total_online, last_active)) = existing {
+                let add_secs = if host.active && last_active == 1 && ts_sec > last_seen_ts {
+                    (ts_sec - last_seen_ts).min(300)
+                } else {
+                    0
+                };
+                let next_last_seen = if host.active { ts_sec } else { last_seen_ts };
+                conn.execute(
+                    "UPDATE device_presence
+                     SET name = ?2, ip_address = ?3, last_seen_ts = ?4, total_online_secs = ?5, last_active = ?6
+                     WHERE mac = ?1",
+                    params![
+                        mac,
+                        host.name,
+                        host.ip_address,
+                        next_last_seen,
+                        total_online + add_secs,
+                        active_flag
+                    ],
+                )?;
+            } else {
+                conn.execute(
+                    "INSERT INTO device_presence (mac, name, ip_address, first_seen_ts, last_seen_ts, total_online_secs, last_active)
+                     VALUES (?1, ?2, ?3, ?4, ?4, 0, ?5)",
+                    params![mac, host.name, host.ip_address, ts_sec, active_flag],
+                )?;
+                if had_existing && host.active {
+                    newly_discovered.push(HostSnapshot {
+                        mac,
+                        name: host.name.clone(),
+                        ip_address: host.ip_address.clone(),
+                        active: true,
+                    });
+                }
+            }
+        }
+
+        Ok(newly_discovered)
+    }
+
+    pub fn query_device_presence(&self) -> Result<Vec<DevicePresence>> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        let mut stmt = conn.prepare(
+            "SELECT mac, name, ip_address, first_seen_ts, last_seen_ts, total_online_secs, last_active
+             FROM device_presence
+             ORDER BY last_active DESC, total_online_secs DESC",
+        )?;
+
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(DevicePresence {
+                    mac: row.get(0)?,
+                    name: row.get(1)?,
+                    ip_address: row.get(2)?,
+                    first_seen_ts: row.get(3)?,
+                    last_seen_ts: row.get(4)?,
+                    total_online_secs: row.get::<_, i64>(5)?.max(0) as u64,
+                    is_active: row.get::<_, i64>(6)? == 1,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+
+        Ok(rows)
+    }
+
+    pub fn record_smarthome_samples(
+        &self,
+        ts_sec: i64,
+        samples: &[SmartHomeSampleInput],
+    ) -> Result<()> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        for s in samples {
+            if s.ain.trim().is_empty() || (s.temp_c.is_none() && s.power_w.is_none()) {
+                continue;
+            }
+            conn.execute(
+                "INSERT OR REPLACE INTO smarthome_history (ain, ts_sec, temp_c, power_w)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![s.ain.trim(), ts_sec, s.temp_c, s.power_w],
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn query_smarthome_history(
+        &self,
+        ain: &str,
+        range: HistoryRange,
+    ) -> Result<Vec<SmartHomeHistoryPoint>> {
+        let now_sec = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        self.query_smarthome_history_at(ain, range, now_sec)
+    }
+
+    pub fn query_smarthome_history_at(
+        &self,
+        ain: &str,
+        range: HistoryRange,
+        now_sec: i64,
+    ) -> Result<Vec<SmartHomeHistoryPoint>> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        let start_sec = now_sec - range.window_secs();
+        let bucket = range.bucket_secs();
+
+        let mut stmt = conn.prepare(
+            "SELECT
+                (ts_sec / ?1) * ?1 AS b,
+                AVG(temp_c),
+                AVG(power_w),
+                MAX(power_w)
+             FROM smarthome_history
+             WHERE ain = ?2 AND ts_sec >= ?3
+             GROUP BY b
+             ORDER BY b ASC",
+        )?;
+
+        let rows = stmt
+            .query_map(params![bucket, ain.trim(), start_sec], |row| {
+                Ok(SmartHomeHistoryPoint {
+                    timestamp_sec: row.get(0)?,
+                    avg_temp_c: row.get::<_, Option<f64>>(1)?.map(|v| v as f32),
+                    avg_power_w: row.get::<_, Option<f64>>(2)?.map(|v| v as f32),
+                    max_power_w: row.get::<_, Option<f64>>(3)?.map(|v| v as f32),
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+
+        Ok(rows)
+    }
+
+    pub fn record_dsl_sample(
+        &self,
+        ts_sec: i64,
+        down_curr_kbps: u64,
+        up_curr_kbps: u64,
+        down_snr_db: Option<f32>,
+        up_snr_db: Option<f32>,
+        crc_errors: Option<u64>,
+    ) -> Result<()> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        conn.execute(
+            "INSERT OR REPLACE INTO dsl_history
+             (ts_sec, down_curr_kbps, up_curr_kbps, down_snr_db, up_snr_db, crc_errors)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                ts_sec,
+                down_curr_kbps as i64,
+                up_curr_kbps as i64,
+                down_snr_db,
+                up_snr_db,
+                crc_errors.map(|v| v as i64),
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn query_dsl_history(&self, range: HistoryRange) -> Result<Vec<DslHistoryPoint>> {
+        let now_sec = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        let start_sec = now_sec - range.window_secs();
+        let bucket = range.bucket_secs();
+
+        let mut stmt = conn.prepare(
+            "SELECT
+                (ts_sec / ?1) * ?1 AS b,
+                CAST(AVG(down_curr_kbps) AS INTEGER),
+                CAST(AVG(up_curr_kbps) AS INTEGER),
+                AVG(down_snr_db),
+                AVG(up_snr_db),
+                MAX(crc_errors)
+             FROM dsl_history
+             WHERE ts_sec >= ?2
+             GROUP BY b
+             ORDER BY b ASC",
+        )?;
+
+        let rows = stmt
+            .query_map(params![bucket, start_sec], |row| {
+                Ok(DslHistoryPoint {
+                    timestamp_sec: row.get(0)?,
+                    down_curr_kbps: row.get::<_, i64>(1)?.max(0) as u64,
+                    up_curr_kbps: row.get::<_, i64>(2)?.max(0) as u64,
+                    down_snr_db: row.get::<_, Option<f64>>(3)?.map(|v| v as f32),
+                    up_snr_db: row.get::<_, Option<f64>>(4)?.map(|v| v as f32),
+                    crc_errors: row.get::<_, Option<i64>>(5)?.map(|v| v.max(0) as u64),
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+
+        Ok(rows)
+    }
 }
 
 #[cfg(test)]
@@ -289,5 +778,58 @@ mod tests {
 
         let year = store.query_history_at(HistoryRange::Year, base).unwrap();
         assert_eq!(year.total_samples, 3);
+    }
+
+    #[test]
+    fn tracks_volume_deltas_and_counter_resets() {
+        let store = ThroughputStore::open_in_memory().expect("opens memory db");
+        let base = 1_700_000_000i64;
+
+        // First observation initializes baseline (no delta yet)
+        store.record_volume_counters(base - 3600, 10_000, 2_000).unwrap();
+        // Normal increment (+5000 down, +1000 up)
+        store.record_volume_counters(base - 3500, 15_000, 3_000).unwrap();
+        // Router reboot / counter reset (new counter 4000 down, 500 up)
+        store.record_volume_counters(base - 60, 4_000, 500).unwrap();
+
+        let day = store.query_volume_history_at(HistoryRange::Day, base).unwrap();
+        assert_eq!(day.total_down_bytes, 9_000);
+        assert_eq!(day.total_up_bytes, 1_500);
+        assert!(!day.points.is_empty());
+    }
+
+    #[test]
+    fn tracks_device_presence_and_detects_new_devices() {
+        let store = ThroughputStore::open_in_memory().expect("opens memory db");
+        let base = 1_700_000_000i64;
+
+        let initial = vec![HostSnapshot {
+            mac: "AA:BB:CC:DD:EE:FF".into(),
+            name: "PC".into(),
+            ip_address: "192.168.178.20".into(),
+            active: true,
+        }];
+        // Baseline snapshot should not alert
+        let alerts1 = store.record_hosts_snapshot(base, &initial).unwrap();
+        assert!(alerts1.is_empty());
+
+        // 60 seconds later: PC still active (+60s), plus a new phone appears
+        let second = vec![
+            initial[0].clone(),
+            HostSnapshot {
+                mac: "11:22:33:44:55:66".into(),
+                name: "Gast-Handy".into(),
+                ip_address: "192.168.178.99".into(),
+                active: true,
+            },
+        ];
+        let alerts2 = store.record_hosts_snapshot(base + 60, &second).unwrap();
+        assert_eq!(alerts2.len(), 1);
+        assert_eq!(alerts2[0].name, "Gast-Handy");
+
+        let presence = store.query_device_presence().unwrap();
+        assert_eq!(presence.len(), 2);
+        let pc = presence.iter().find(|p| p.mac == "AA:BB:CC:DD:EE:FF").unwrap();
+        assert_eq!(pc.total_online_secs, 60);
     }
 }

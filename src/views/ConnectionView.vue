@@ -138,6 +138,65 @@ const store = useConnectionStore();
       </form>
     </section>
 
+    <section class="panel" aria-labelledby="collector-heading">
+      <h2 id="collector-heading">24/7 Statistik-Server (Synology NAS / Docker, optional)</h2>
+      <p class="field-hint" style="margin: 0 0 1rem">
+        Wenn du den <code>fritz-server</code>-Container auf deinem NAS betreibst, werden Durchsatz,
+        Datenvolumen, Geräte-Onlinezeiten, Smart-Home-Werte und DSL-Daten rund um die Uhr gesammelt
+        und hier nahtlos angezeigt. Leer lassen für reine lokale Speicherung auf diesem PC.
+      </p>
+
+      <div
+        v-if="store.collectorTestResult"
+        class="notice"
+        :class="store.collectorTestResult.ok ? 'ok' : 'error'"
+        role="status"
+      >
+        {{ store.collectorTestResult.message }}
+      </div>
+
+      <div class="form-grid">
+        <div class="field">
+          <label for="collector-url">Server-URL</label>
+          <input
+            id="collector-url"
+            v-model="store.collectorUrl"
+            type="text"
+            placeholder="z. B. http://192.168.178.10:8787"
+            autocomplete="off"
+          />
+        </div>
+
+        <div class="field">
+          <label for="collector-token">API-Token (optional)</label>
+          <input
+            id="collector-token"
+            v-model="store.collectorToken"
+            type="password"
+            placeholder="Nur nötig, falls API_TOKEN im Container gesetzt ist"
+            autocomplete="off"
+          />
+        </div>
+
+        <div class="actions">
+          <button
+            type="button"
+            :disabled="store.collectorTesting || !store.collectorUrl.trim()"
+            @click="store.testCollectorServer"
+          >
+            {{ store.collectorTesting ? "Prüft Server..." : "Server testen" }}
+          </button>
+          <button
+            type="button"
+            :disabled="store.saving || store.loadingSettings"
+            @click="store.saveSettings"
+          >
+            Einstellungen speichern
+          </button>
+        </div>
+      </div>
+    </section>
+
     <section class="panel" aria-labelledby="results-heading">
       <h2 id="results-heading">Ergebnis des Verbindungstests</h2>
 

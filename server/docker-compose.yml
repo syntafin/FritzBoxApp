@@ -1,0 +1,20 @@
+services:
+  fritz-collector:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    container_name: fritzbox-collector
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    environment:
+      FRITZ_HOST: "192.168.178.1"
+      FRITZ_USER: "dein-fritz-benutzer"
+      FRITZ_PASSWORD: "dein-fritz-passwort"
+      FRITZ_USE_HTTPS: "false"
+      FRITZ_ACCEPT_INVALID_CERTS: "true"
+      # Optional: Schutz-Token für die API (auch in der Desktop-App eintragen)
+      API_TOKEN: ""
+      DATA_DIR: "/data"
+    volumes:
+      - ./data:/data

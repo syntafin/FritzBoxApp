@@ -12,6 +12,8 @@ pub struct InternetStatus {
     pub connection_status: String,
     pub connection_type: String,
     pub external_ip: Option<String>,
+    pub external_ipv6: Option<String>,
+    pub ipv6_prefix: Option<String>,
     pub uptime_seconds: Option<u64>,
     pub access_type: Option<String>,
     pub physical_link_status: Option<String>,
@@ -29,12 +31,28 @@ pub struct ThroughputSample {
     pub total_bytes_sent: Option<u64>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DslLineInfo {
+    pub status: String,
+    pub downstream_curr_kbps: u64,
+    pub upstream_curr_kbps: u64,
+    pub downstream_max_kbps: u64,
+    pub upstream_max_kbps: u64,
+    pub downstream_snr_db: Option<f32>,
+    pub upstream_snr_db: Option<f32>,
+    pub downstream_attenuation_db: Option<f32>,
+    pub upstream_attenuation_db: Option<f32>,
+    pub crc_errors: Option<u64>,
+    pub fec_errors: Option<u64>,
+}
+
 impl Tr064Client {
     /// Fetches WAN connection status, external IP, uptime, and physical link rates.
     /// Tries `WANPPPConnection:1` first (typical for DSL), then falls back to `WANIPConnection:1`
     /// (typical for Cable, Fiber, or IP-Client setups).
     pub async fn get_internet_status(&self) -> Result<InternetStatus> {
-        let (conn_type, status_xml, ip_xml) = match self
+        let (conn_type, control_url, service_type, status_xml) = match self
             .soap_call(
                 "/upnp/control/wanpppconn1",
                 "urn:dslforum-org:service:WANPPPConnection:1",
@@ -43,18 +61,12 @@ impl Tr064Client {
             )
             .await
         {
-            Ok(xml) => {
-                let ip = self
-                    .soap_call(
-                        "/upnp/control/wanpppconn1",
-                        "urn:dslforum-org:service:WANPPPConnection:1",
-                        "GetExternalIPAddress",
-                        "",
-                    )
-                    .await
-                    .ok();
-                ("PPP".to_string(), xml, ip)
-            }
+            Ok(xml) => (
+                "PPP".to_string(),
+                "/upnp/control/wanpppconn1",
+                "urn:dslforum-org:service:WANPPPConnection:1",
+                xml,
+            ),
             Err(_) => {
                 let xml = self
                     .soap_call(
@@ -64,18 +76,32 @@ impl Tr064Client {
                         "",
                     )
                     .await?;
-                let ip = self
-                    .soap_call(
-                        "/upnp/control/wanipconnection1",
-                        "urn:dslforum-org:service:WANIPConnection:1",
-                        "GetExternalIPAddress",
-                        "",
-                    )
-                    .await
-                    .ok();
-                ("IP".to_string(), xml, ip)
+                (
+                    "IP".to_string(),
+                    "/upnp/control/wanipconnection1",
+                    "urn:dslforum-org:service:WANIPConnection:1",
+                    xml,
+                )
             }
         };
+
+        let ip_xml = self
+            .soap_call(control_url, service_type, "GetExternalIPAddress", "")
+            .await
+            .ok();
+        let ipv6_xml = self
+            .soap_call(
+                control_url,
+                service_type,
+                "X_AVM_DE_GetExternalIPv6Address",
+                "",
+            )
+            .await
+            .ok();
+        let ipv6_prefix_xml = self
+            .soap_call(control_url, service_type, "X_AVM_DE_GetIPv6Prefix", "")
+            .await
+            .ok();
 
         let link_xml = self
             .soap_call(
@@ -87,7 +113,14 @@ impl Tr064Client {
             .await
             .ok();
 
-        parse_internet_status(&conn_type, &status_xml, ip_xml.as_deref(), link_xml.as_deref())
+        parse_internet_status(
+            &conn_type,
+            &status_xml,
+            ip_xml.as_deref(),
+            ipv6_xml.as_deref(),
+            ipv6_prefix_xml.as_deref(),
+            link_xml.as_deref(),
+        )
     }
 
     /// Fetches live downstream/upstream byte rates.
@@ -143,6 +176,98 @@ impl Tr064Client {
 
         parse_online_monitor(&monitor_xml, rx_total, tx_total)
     }
+
+    /// Triggers an internet reconnect (`ForceTermination`) to obtain a new external IP.
+    pub async fn reconnect_internet(&self) -> Result<()> {
+        match self
+            .soap_call(
+                "/upnp/control/wanpppconn1",
+                "urn:dslforum-org:service:WANPPPConnection:1",
+                "ForceTermination",
+                "",
+            )
+            .await
+        {
+            Ok(_) => Ok(()),
+            Err(_) => {
+                self.soap_call(
+                    "/upnp/control/wanipconnection1",
+                    "urn:dslforum-org:service:WANIPConnection:1",
+                    "ForceTermination",
+                    "",
+                )
+                .await?;
+                Ok(())
+            }
+        }
+    }
+
+    /// Fetches DSL line diagnostics (`WANDSLInterfaceConfig:1#GetInfo` + `GetStatisticsTotal`).
+    /// Returns `Ok(None)` on non-DSL models (e.g. Cable or Fiber FRITZ!Box).
+    pub async fn get_dsl_line_info(&self) -> Result<Option<DslLineInfo>> {
+        let Ok(info_xml) = self
+            .soap_call(
+                "/upnp/control/wandslifconfig1",
+                "urn:dslforum-org:service:WANDSLInterfaceConfig:1",
+                "GetInfo",
+                "",
+            )
+            .await
+        else {
+            return Ok(None);
+        };
+
+        let stats_xml = self
+            .soap_call(
+                "/upnp/control/wandslifconfig1",
+                "urn:dslforum-org:service:WANDSLInterfaceConfig:1",
+                "GetStatisticsTotal",
+                "",
+            )
+            .await
+            .ok();
+
+        Ok(Some(parse_dsl_line_info(&info_xml, stats_xml.as_deref())?))
+    }
+}
+
+fn parse_dsl_line_info(info_xml: &str, stats_xml: Option<&str>) -> Result<DslLineInfo> {
+    let get_u64 = |xml: &str, tag: &str| -> Option<u64> {
+        find_tag_text(xml, tag).and_then(|v| v.parse::<u64>().ok())
+    };
+    let get_tenth_db = |xml: &str, tag: &str| -> Option<f32> {
+        find_tag_text(xml, tag)
+            .and_then(|v| v.parse::<i64>().ok())
+            .filter(|&v| v > 0)
+            .map(|v| v as f32 / 10.0)
+    };
+
+    let status = find_tag_text(info_xml, "NewStatus").unwrap_or_else(|| "Unknown".into());
+    let downstream_curr_kbps = get_u64(info_xml, "NewDownstreamCurrRate").unwrap_or(0);
+    let upstream_curr_kbps = get_u64(info_xml, "NewUpstreamCurrRate").unwrap_or(0);
+    let downstream_max_kbps = get_u64(info_xml, "NewDownstreamMaxRate").unwrap_or(0);
+    let upstream_max_kbps = get_u64(info_xml, "NewUpstreamMaxRate").unwrap_or(0);
+    let downstream_snr_db = get_tenth_db(info_xml, "NewDownstreamNoiseMargin");
+    let upstream_snr_db = get_tenth_db(info_xml, "NewUpstreamNoiseMargin");
+    let downstream_attenuation_db = get_tenth_db(info_xml, "NewDownstreamAttenuation");
+    let upstream_attenuation_db = get_tenth_db(info_xml, "NewUpstreamAttenuation");
+
+    let crc_errors = stats_xml.and_then(|xml| get_u64(xml, "NewCRCErrors"));
+    let fec_errors = stats_xml.and_then(|xml| get_u64(xml, "NewFECErrors"));
+
+    Ok(DslLineInfo {
+        status,
+        downstream_curr_kbps,
+        upstream_curr_kbps,
+        downstream_max_kbps,
+        upstream_max_kbps,
+        downstream_snr_db,
+        upstream_snr_db,
+        downstream_attenuation_db,
+        upstream_attenuation_db,
+        crc_errors,
+        fec_errors,
+    })
 }
 
 fn find_tag_text(xml: &str, tag: &str) -> Option<String> {
@@ -158,6 +283,8 @@ fn parse_internet_status(
     conn_type: &str,
     status_xml: &str,
     ip_xml: Option<&str>,
+    ipv6_xml: Option<&str>,
+    ipv6_prefix_xml: Option<&str>,
     link_xml: Option<&str>,
 ) -> Result<InternetStatus> {
     let status_doc = roxmltree::Document::parse(status_xml)
@@ -180,6 +307,19 @@ fn parse_internet_status(
         .and_then(|xml| find_tag_text(xml, "NewExternalIPAddress"))
         .filter(|ip| ip != "0.0.0.0");
 
+    let external_ipv6 = ipv6_xml
+        .and_then(|xml| find_tag_text(xml, "NewExternalIPv6Address"))
+        .filter(|ip| ip != "::" && ip != "0::0");
+
+    let ipv6_prefix = ipv6_prefix_xml.and_then(|xml| {
+        let prefix = find_tag_text(xml, "NewIPv6Prefix").filter(|p| p != "::" && p != "0::0")?;
+        let length = find_tag_text(xml, "NewPrefixLength").filter(|l| l != "0");
+        Some(match length {
+            Some(len) => format!("{prefix}/{len}"),
+            None => prefix,
+        })
+    });
+
     let access_type = link_xml.and_then(|xml| find_tag_text(xml, "NewWANAccessType"));
     let physical_link_status =
         link_xml.and_then(|xml| find_tag_text(xml, "NewPhysicalLinkStatus"));
@@ -195,6 +335,8 @@ fn parse_internet_status(
         connection_status,
         connection_type: conn_type.to_string(),
         external_ip,
+        external_ipv6,
+        ipv6_prefix,
         uptime_seconds,
         access_type,
         physical_link_status,
@@ -281,6 +423,15 @@ mod tests {
             <s:Body><u:GetExternalIPAddressResponse xmlns:u="urn:dslforum-org:service:WANPPPConnection:1">
                 <NewExternalIPAddress>203.0.113.42</NewExternalIPAddress>
             </u:GetExternalIPAddressResponse></s:Body></s:Envelope>"#;
+        let ipv6_xml = r#"<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
+            <s:Body><u:X_AVM_DE_GetExternalIPv6AddressResponse xmlns:u="urn:dslforum-org:service:WANPPPConnection:1">
+                <NewExternalIPv6Address>2001:db8:abcd::1</NewExternalIPv6Address>
+            </u:X_AVM_DE_GetExternalIPv6AddressResponse></s:Body></s:Envelope>"#;
+        let ipv6_prefix_xml = r#"<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
+            <s:Body><u:X_AVM_DE_GetIPv6PrefixResponse xmlns:u="urn:dslforum-org:service:WANPPPConnection:1">
+                <NewIPv6Prefix>2001:db8:abcd::</NewIPv6Prefix>
+                <NewPrefixLength>56</NewPrefixLength>
+            </u:X_AVM_DE_GetIPv6PrefixResponse></s:Body></s:Envelope>"#;
         let link_xml = r#"<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
             <s:Body><u:GetCommonLinkPropertiesResponse xmlns:u="urn:dslforum-org:service:WANCommonInterfaceConfig:1">
                 <NewWANAccessType>DSL</NewWANAccessType>
@@ -289,10 +440,19 @@ mod tests {
                 <NewPhysicalLinkStatus>Up</NewPhysicalLinkStatus>
             </u:GetCommonLinkPropertiesResponse></s:Body></s:Envelope>"#;
 
-        let status = parse_internet_status("PPP", status_xml, Some(ip_xml), Some(link_xml))
-            .expect("parses status");
+        let status = parse_internet_status(
+            "PPP",
+            status_xml,
+            Some(ip_xml),
+            Some(ipv6_xml),
+            Some(ipv6_prefix_xml),
+            Some(link_xml),
+        )
+        .expect("parses status");
         assert!(status.connected);
         assert_eq!(status.external_ip.as_deref(), Some("203.0.113.42"));
+        assert_eq!(status.external_ipv6.as_deref(), Some("2001:db8:abcd::1"));
+        assert_eq!(status.ipv6_prefix.as_deref(), Some("2001:db8:abcd::/56"));
         assert_eq!(status.max_downstream_bps, Some(100_000_000));
         assert_eq!(status.max_upstream_bps, Some(40_000_000));
 

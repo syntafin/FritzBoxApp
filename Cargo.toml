@@ -2,6 +2,7 @@
 members = [
     "crates/fritz-api",
     "crates/fritz-store",
+    "crates/fritz-server",
     "src-tauri",
 ]
 resolver = "2"

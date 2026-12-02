@@ -7,6 +7,8 @@ export interface InternetStatus {
   connectionStatus: string;
   connectionType: string;
   externalIp: string | null;
+  externalIpv6: string | null;
+  ipv6Prefix: string | null;
   uptimeSeconds: number | null;
   accessType: string | null;
   physicalLinkStatus: string | null;
@@ -30,6 +32,21 @@ export interface NetworkHost {
   interfaceType: string;
   speedMbps: number | null;
   isGuest: boolean;
+  disallowed: boolean;
+  meshParent: string | null;
+  wifiBand: string | null;
+  rxSpeedMbps: number | null;
+  txSpeedMbps: number | null;
+}
+
+export interface DevicePresence {
+  mac: string;
+  name: string;
+  ipAddress: string;
+  firstSeenTs: number;
+  lastSeenTs: number;
+  totalOnlineSecs: number;
+  isActive: boolean;
 }
 
 export interface DeviceInfo {
@@ -71,6 +88,19 @@ export interface HistoryResponse {
   totalSamples: number;
 }
 
+export interface VolumePoint {
+  timestampSec: number;
+  downBytes: number;
+  upBytes: number;
+}
+
+export interface VolumeHistoryResponse {
+  range: HistoryRange;
+  points: VolumePoint[];
+  totalDownBytes: number;
+  totalUpBytes: number;
+}
+
 export interface SmartHomeDevice {
   ain: string;
   name: string;
@@ -84,9 +114,31 @@ export interface SmartHomeDevice {
   powerWatts: number | null;
   energyKwh: number | null;
   voltageVolts: number | null;
+  hasThermostat: boolean;
   targetTempCelsius: number | null;
   batteryPercent: number | null;
   batteryLow: boolean;
+}
+
+export interface SmartHomeHistoryPoint {
+  timestampSec: number;
+  avgTempC: number | null;
+  avgPowerW: number | null;
+  maxPowerW: number | null;
+}
+
+export interface DslLineInfo {
+  status: string;
+  downstreamCurrKbps: number;
+  upstreamCurrKbps: number;
+  downstreamMaxKbps: number;
+  upstreamMaxKbps: number;
+  downstreamSnrDb: number | null;
+  upstreamSnrDb: number | null;
+  downstreamAttenuationDb: number | null;
+  upstreamAttenuationDb: number | null;
+  crcErrors: number | null;
+  fecErrors: number | null;
 }
 
 export interface WlanNetworkInfo {
@@ -127,10 +179,19 @@ export const useFritzStore = defineStore("fritz", {
     historyLoading: false,
     historyError: null as string | null,
 
+    volumeRange: "day" as HistoryRange,
+    volumeData: null as VolumeHistoryResponse | null,
+    volumeLoading: false,
+    volumeError: null as string | null,
+
     hosts: [] as NetworkHost[],
     hostsLoading: false,
     hostsError: null as string | null,
     wolStatus: null as { mac: string; ok: boolean; message: string } | null,
+    hostActionIp: null as string | null,
+    devicePresence: [] as DevicePresence[],
+    reconnectBusy: false,
+    reconnectMessage: null as { ok: boolean; text: string } | null,
 
     system: null as SystemStatus | null,
     systemLoading: false,
@@ -140,6 +201,9 @@ export const useFritzStore = defineStore("fritz", {
     smartLoading: false,
     smartError: null as string | null,
     switchingAin: null as string | null,
+    smartHistoryPoints: [] as SmartHomeHistoryPoint[],
+    smartHistoryLoading: false,
+    dslInfo: null as DslLineInfo | null,
 
     wlanNetworks: [] as WlanNetworkView[],
     wlanLoading: false,
@@ -234,6 +298,63 @@ export const useFritzStore = defineStore("fritz", {
       }
     },
 
+    async fetchDevicePresence() {
+      try {
+        this.devicePresence = await invoke<DevicePresence[]>("get_device_presence");
+      } catch {
+        // Presence is optional local telemetry
+      }
+    },
+
+    async toggleHostWanAccess(ipAddress: string, disallow: boolean, name: string) {
+      this.hostActionIp = ipAddress;
+      this.wolStatus = null;
+      try {
+        await invoke("set_host_wan_access", { ipAddress, disallow });
+        const host = this.hosts.find((h) => h.ipAddress === ipAddress);
+        if (host) {
+          host.disallowed = disallow;
+        }
+        this.wolStatus = {
+          mac: ipAddress,
+          ok: true,
+          message: disallow
+            ? `Internetzugang für ${name} (${ipAddress}) wurde gesperrt.`
+            : `Internetzugang für ${name} (${ipAddress}) wurde wieder freigegeben.`,
+        };
+      } catch (err) {
+        this.wolStatus = {
+          mac: ipAddress,
+          ok: false,
+          message: `Internetsperre fehlgeschlagen: ${String(err)}`,
+        };
+      } finally {
+        this.hostActionIp = null;
+      }
+    },
+
+    async reconnectInternet() {
+      this.reconnectBusy = true;
+      this.reconnectMessage = null;
+      try {
+        await invoke("reconnect_internet");
+        this.reconnectMessage = {
+          ok: true,
+          text: "Reconnect ausgelöst. Die FRITZ!Box baut die Verbindung neu auf...",
+        };
+        setTimeout(() => {
+          this.fetchInternet();
+        }, 4000);
+      } catch (err) {
+        this.reconnectMessage = {
+          ok: false,
+          text: `Reconnect fehlgeschlagen: ${String(err)}`,
+        };
+      } finally {
+        this.reconnectBusy = false;
+      }
+    },
+
     async fetchSystem() {
       this.systemLoading = true;
       this.systemError = null;
@@ -261,6 +382,24 @@ export const useFritzStore = defineStore("fritz", {
         this.historyError = String(err);
       } finally {
         this.historyLoading = false;
+      }
+    },
+
+    async fetchVolumeHistory(range?: HistoryRange) {
+      if (range) {
+        this.volumeRange = range;
+      }
+      this.volumeLoading = true;
+      this.volumeError = null;
+      try {
+        this.volumeData = await invoke<VolumeHistoryResponse>(
+          "get_volume_history",
+          { range: this.volumeRange }
+        );
+      } catch (err) {
+        this.volumeError = String(err);
+      } finally {
+        this.volumeLoading = false;
       }
     },
 
@@ -298,6 +437,47 @@ export const useFritzStore = defineStore("fritz", {
         this.smartError = String(err);
       } finally {
         this.switchingAin = null;
+      }
+    },
+
+    async setSmartTargetTemp(ain: string, tempCelsius: number) {
+      this.switchingAin = ain;
+      this.smartError = null;
+      try {
+        const effective = await invoke<number>("set_smart_home_target_temp", {
+          ain,
+          tempCelsius,
+        });
+        const device = this.smartDevices.find((d) => d.ain === ain);
+        if (device) {
+          device.targetTempCelsius = effective >= 8.0 ? effective : null;
+        }
+      } catch (err) {
+        this.smartError = `Solltemperatur konnte nicht gesetzt werden: ${String(err)}`;
+      } finally {
+        this.switchingAin = null;
+      }
+    },
+
+    async fetchSmartHomeHistory(ain: string, range: HistoryRange) {
+      this.smartHistoryLoading = true;
+      try {
+        this.smartHistoryPoints = await invoke<SmartHomeHistoryPoint[]>(
+          "get_smart_home_history",
+          { ain, range }
+        );
+      } catch {
+        this.smartHistoryPoints = [];
+      } finally {
+        this.smartHistoryLoading = false;
+      }
+    },
+
+    async fetchDslInfo() {
+      try {
+        this.dslInfo = await invoke<DslLineInfo | null>("get_dsl_line_info");
+      } catch {
+        this.dslInfo = null;
       }
     },
 

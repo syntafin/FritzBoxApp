@@ -8,12 +8,14 @@ use fritz_api::aha::AhaClient;
 use fritz_api::callmonitor::parse_callmonitor_line;
 use fritz_api::tr064::Tr064Client;
 use fritz_api::{
-    CallEntry, ConnectionTestReport, DeviceLogEntry, FritzConfig, FritzError, InternetStatus,
-    NetworkHost, PhonebookContact, SmartHomeDevice, SystemStatus, TamInfo, TamMessage,
-    ThroughputSample, WlanNetworkInfo,
+    CallEntry, ConnectionTestReport, DeviceLogEntry, DslLineInfo, FritzConfig, FritzError,
+    InternetStatus, NetworkHost, PhonebookContact, SmartHomeDevice, SystemStatus, TamInfo,
+    TamMessage, ThroughputSample, WlanNetworkInfo,
 };
 use fritz_store::{
-    ConnectionSettings, HistoryRange, HistoryResponse, SettingsStore, ThroughputStore,
+    ConnectionSettings, DevicePresence, DslHistoryPoint, HistoryRange, HistoryResponse,
+    HostSnapshot, SettingsStore, SmartHomeHistoryPoint, SmartHomeSampleInput, ThroughputStore,
+    VolumeHistoryResponse,
 };
 use qrcode::render::svg;
 use qrcode::QrCode;
@@ -63,6 +65,8 @@ pub struct LoadedSettings {
     pub accept_invalid_certs: bool,
     pub minimize_to_tray: bool,
     pub desktop_notifications: bool,
+    pub collector_url: String,
+    pub collector_token: String,
     pub has_stored_password: bool,
 }
 
@@ -78,6 +82,10 @@ pub struct SettingsPayload {
     pub minimize_to_tray: bool,
     #[serde(default = "default_true")]
     pub desktop_notifications: bool,
+    #[serde(default)]
+    pub collector_url: String,
+    #[serde(default)]
+    pub collector_token: String,
 }
 
 fn default_true() -> bool {
@@ -123,6 +131,8 @@ fn load_connection_settings(app: AppHandle) -> Result<LoadedSettings, String> {
         accept_invalid_certs: settings.accept_invalid_certs,
         minimize_to_tray: settings.minimize_to_tray,
         desktop_notifications: settings.desktop_notifications,
+        collector_url: settings.collector_url,
+        collector_token: settings.collector_token,
         has_stored_password,
     })
 }
@@ -141,6 +151,8 @@ fn save_connection_settings(
         accept_invalid_certs: payload.accept_invalid_certs,
         minimize_to_tray: payload.minimize_to_tray,
         desktop_notifications: payload.desktop_notifications,
+        collector_url: payload.collector_url.trim().trim_end_matches('/').to_string(),
+        collector_token: payload.collector_token.trim().to_string(),
     };
 
     store
@@ -164,6 +176,8 @@ fn save_connection_settings(
         accept_invalid_certs: settings.accept_invalid_certs,
         minimize_to_tray: settings.minimize_to_tray,
         desktop_notifications: settings.desktop_notifications,
+        collector_url: settings.collector_url,
+        collector_token: settings.collector_token,
         has_stored_password,
     })
 }
@@ -214,24 +228,120 @@ async fn get_throughput_sample(
         .await
         .map_err(|e| e.to_string())?;
 
+    let ts_sec = (sample.timestamp_ms / 1000) as i64;
     let _ = state.throughput_store.record_sample(
-        (sample.timestamp_ms / 1000) as i64,
+        ts_sec,
         sample.downstream_bytes_per_sec,
         sample.upstream_bytes_per_sec,
     );
+    if let (Some(rx), Some(tx)) = (sample.total_bytes_received, sample.total_bytes_sent) {
+        let _ = state.throughput_store.record_volume_counters(ts_sec, rx, tx);
+    }
 
     Ok(sample)
 }
 
+fn range_query_str(range: HistoryRange) -> &'static str {
+    match range {
+        HistoryRange::Day => "day",
+        HistoryRange::Week => "week",
+        HistoryRange::Month => "month",
+        HistoryRange::ThreeMonths => "threeMonths",
+        HistoryRange::Year => "year",
+    }
+}
+
+fn load_collector_config(app: &AppHandle) -> Option<(String, String)> {
+    let settings = settings_store(app).ok()?.load().ok()?;
+    let url = settings.collector_url.trim().trim_end_matches('/').to_string();
+    if url.is_empty() {
+        None
+    } else {
+        Some((url, settings.collector_token.trim().to_string()))
+    }
+}
+
+async fn collector_get_json<T: serde::de::DeserializeOwned>(
+    base_url: &str,
+    token: &str,
+    path_and_query: &str,
+) -> Result<T, String> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(6))
+        .build()
+        .map_err(|e| format!("HTTP-Client-Fehler: {e}"))?;
+    let url = format!("{base_url}{path_and_query}");
+    let mut req = client.get(&url);
+    if !token.is_empty() {
+        req = req.header("Authorization", format!("Bearer {token}"));
+    }
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| format!("NAS-Server nicht erreichbar ({url}): {e}"))?;
+    let status = resp.status();
+    let text = resp
+        .text()
+        .await
+        .map_err(|e| format!("Antwort vom NAS-Server ungültig: {e}"))?;
+    if !status.is_success() {
+        return Err(format!("NAS-Server meldet HTTP {}", status.as_u16()));
+    }
+    serde_json::from_str::<T>(&text)
+        .map_err(|e| format!("NAS-Server-JSON konnte nicht gelesen werden: {e}"))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CollectorHealth {
+    pub ok: bool,
+    pub version: String,
+    pub fritz_host: String,
+}
+
 #[tauri::command]
-fn get_throughput_history(
+async fn test_collector_server(url: String, token: String) -> Result<CollectorHealth, String> {
+    let base = url.trim().trim_end_matches('/');
+    if base.is_empty() {
+        return Err("Bitte eine Server-URL angeben (z. B. http://192.168.178.10:8787).".into());
+    }
+    collector_get_json::<CollectorHealth>(base, token.trim(), "/api/health").await
+}
+
+#[tauri::command]
+async fn get_throughput_history(
+    app: AppHandle,
     range: HistoryRange,
     state: State<'_, AppState>,
 ) -> Result<HistoryResponse, String> {
+    if let Some((base, token)) = load_collector_config(&app) {
+        let q = format!("/api/history/throughput?range={}", range_query_str(range));
+        if let Ok(remote) = collector_get_json::<HistoryResponse>(&base, &token, &q).await {
+            return Ok(remote);
+        }
+    }
     state
         .throughput_store
         .query_history(range)
         .map_err(|e| format!("Durchsatz-Verlauf konnte nicht geladen werden: {e}"))
+}
+
+#[tauri::command]
+async fn get_volume_history(
+    app: AppHandle,
+    range: HistoryRange,
+    state: State<'_, AppState>,
+) -> Result<VolumeHistoryResponse, String> {
+    if let Some((base, token)) = load_collector_config(&app) {
+        let q = format!("/api/history/volume?range={}", range_query_str(range));
+        if let Ok(remote) = collector_get_json::<VolumeHistoryResponse>(&base, &token, &q).await {
+            return Ok(remote);
+        }
+    }
+    state
+        .throughput_store
+        .query_volume_history(range)
+        .map_err(|e| format!("Volumen-Statistik konnte nicht geladen werden: {e}"))
 }
 
 #[tauri::command]
@@ -247,6 +357,59 @@ async fn wake_on_lan(app: AppHandle, mac_address: String) -> Result<(), String> 
     let client = Tr064Client::new(config).map_err(|e| e.to_string())?;
     client
         .wake_on_lan(&mac_address)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn set_host_wan_access(
+    app: AppHandle,
+    ip_address: String,
+    disallow: bool,
+) -> Result<(), String> {
+    let config = build_saved_config(&app)?;
+    let client = Tr064Client::new(config).map_err(|e| e.to_string())?;
+    client
+        .set_host_wan_access(&ip_address, disallow)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_device_presence(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Vec<DevicePresence>, String> {
+    if let Some((base, token)) = load_collector_config(&app) {
+        if let Ok(remote) =
+            collector_get_json::<Vec<DevicePresence>>(&base, &token, "/api/history/presence").await
+        {
+            return Ok(remote);
+        }
+    }
+    state
+        .throughput_store
+        .query_device_presence()
+        .map_err(|e| format!("Geräte-Anwesenheit konnte nicht geladen werden: {e}"))
+}
+
+#[tauri::command]
+async fn reconnect_internet(app: AppHandle) -> Result<(), String> {
+    let config = build_saved_config(&app)?;
+    let client = Tr064Client::new(config).map_err(|e| e.to_string())?;
+    client.reconnect_internet().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn block_phone_number(
+    app: AppHandle,
+    number: String,
+    label: String,
+) -> Result<(), String> {
+    let config = build_saved_config(&app)?;
+    let client = Tr064Client::new(config).map_err(|e| e.to_string())?;
+    client
+        .block_phone_number(&number, &label)
         .await
         .map_err(|e| e.to_string())
 }
@@ -280,8 +443,8 @@ async fn get_smart_home_devices(
     let client = AhaClient::new(config).map_err(|e| e.to_string())?;
     let sid = get_or_login_aha_sid(&client, &state).await?;
 
-    match client.get_devices_with_sid(&sid).await {
-        Ok(devices) => Ok(devices),
+    let devices = match client.get_devices_with_sid(&sid).await {
+        Ok(devices) => devices,
         Err(FritzError::AuthFailed(_)) => {
             // Session expired: refresh SID once and retry.
             let (new_sid, _) = client.login().await.map_err(|e| e.to_string())?;
@@ -291,10 +454,130 @@ async fn get_smart_home_devices(
             client
                 .get_devices_with_sid(&new_sid)
                 .await
+                .map_err(|e| e.to_string())?
+        }
+        Err(err) => return Err(err.to_string()),
+    };
+
+    let now_sec = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let samples: Vec<SmartHomeSampleInput> = devices
+        .iter()
+        .filter(|d| d.present)
+        .map(|d| SmartHomeSampleInput {
+            ain: d.ain.clone(),
+            temp_c: d.temperature_celsius,
+            power_w: d.power_watts,
+        })
+        .collect();
+    let _ = state
+        .throughput_store
+        .record_smarthome_samples(now_sec, &samples);
+
+    Ok(devices)
+}
+
+#[tauri::command]
+async fn set_smart_home_target_temp(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    ain: String,
+    temp_celsius: f32,
+) -> Result<f32, String> {
+    let config = build_saved_config(&app)?;
+    let client = AhaClient::new(config).map_err(|e| e.to_string())?;
+    let sid = get_or_login_aha_sid(&client, &state).await?;
+
+    match client
+        .set_thermostat_target_with_sid(&sid, &ain, temp_celsius)
+        .await
+    {
+        Ok(val) => Ok(val),
+        Err(FritzError::AuthFailed(_)) => {
+            let (new_sid, _) = client.login().await.map_err(|e| e.to_string())?;
+            if let Ok(mut guard) = state.aha_sid.lock() {
+                *guard = Some(new_sid.clone());
+            }
+            client
+                .set_thermostat_target_with_sid(&new_sid, &ain, temp_celsius)
+                .await
                 .map_err(|e| e.to_string())
         }
         Err(err) => Err(err.to_string()),
     }
+}
+
+#[tauri::command]
+async fn get_smart_home_history(
+    app: AppHandle,
+    ain: String,
+    range: HistoryRange,
+    state: State<'_, AppState>,
+) -> Result<Vec<SmartHomeHistoryPoint>, String> {
+    if let Some((base, token)) = load_collector_config(&app) {
+        let encoded_ain = ain.trim().replace(' ', "%20");
+        let q = format!(
+            "/api/history/smarthome?ain={encoded_ain}&range={}",
+            range_query_str(range)
+        );
+        if let Ok(remote) =
+            collector_get_json::<Vec<SmartHomeHistoryPoint>>(&base, &token, &q).await
+        {
+            return Ok(remote);
+        }
+    }
+    state
+        .throughput_store
+        .query_smarthome_history(&ain, range)
+        .map_err(|e| format!("Smart-Home-Verlauf konnte nicht geladen werden: {e}"))
+}
+
+#[tauri::command]
+async fn get_dsl_line_info(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<DslLineInfo>, String> {
+    let config = build_saved_config(&app)?;
+    let client = Tr064Client::new(config).map_err(|e| e.to_string())?;
+    let info = client
+        .get_dsl_line_info()
+        .await
+        .map_err(|e| e.to_string())?;
+    if let Some(ref dsl) = info {
+        let now_sec = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        let _ = state.throughput_store.record_dsl_sample(
+            now_sec,
+            dsl.downstream_curr_kbps,
+            dsl.upstream_curr_kbps,
+            dsl.downstream_snr_db,
+            dsl.upstream_snr_db,
+            dsl.crc_errors,
+        );
+    }
+    Ok(info)
+}
+
+#[tauri::command]
+async fn get_dsl_history(
+    app: AppHandle,
+    range: HistoryRange,
+    state: State<'_, AppState>,
+) -> Result<Vec<DslHistoryPoint>, String> {
+    if let Some((base, token)) = load_collector_config(&app) {
+        let q = format!("/api/history/dsl?range={}", range_query_str(range));
+        if let Ok(remote) = collector_get_json::<Vec<DslHistoryPoint>>(&base, &token, &q).await {
+            return Ok(remote);
+        }
+    }
+    state
+        .throughput_store
+        .query_dsl_history(range)
+        .map_err(|e| format!("DSL-Verlauf konnte nicht geladen werden: {e}"))
 }
 
 #[tauri::command]
@@ -476,6 +759,14 @@ fn get_autostart_enabled(app: AppHandle) -> Result<bool, String> {
 
 #[tauri::command]
 fn set_autostart_enabled(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    #[cfg(debug_assertions)]
+    if enabled {
+        return Err(
+            "Autostart ist in der Entwicklungsversion (Debug-Build) deaktiviert, damit beim Systemstart nicht die Dev-Binary ohne Vite-Server gestartet wird. Bitte in der installierten Release-Version aktivieren."
+                .into(),
+        );
+    }
+
     let manager = app.autolaunch();
     if enabled {
         manager
@@ -518,15 +809,36 @@ fn show_main_window(app: &AppHandle) {
 
 fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let open_item = MenuItem::with_id(app, "open", "FritzBoxApp öffnen", true, None::<&str>)?;
+    let reconnect_item =
+        MenuItem::with_id(app, "reconnect", "Neue IP anfordern (Reconnect)", true, None::<&str>)?;
     let quit_item = MenuItem::with_id(app, "quit", "Beenden", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open_item, &quit_item])?;
+    let menu = Menu::with_items(app, &[&open_item, &reconnect_item, &quit_item])?;
 
-    let mut builder = TrayIconBuilder::new()
+    let mut builder = TrayIconBuilder::with_id("main-tray")
         .menu(&menu)
         .tooltip("FritzBoxApp")
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => show_main_window(app),
+            "reconnect" => {
+                let handle = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Ok(config) = build_saved_config(&handle) {
+                        if let Ok(client) = Tr064Client::new(config) {
+                            let body = match client.reconnect_internet().await {
+                                Ok(_) => "Internet-Reconnect ausgelöst. Neue IP wird angefordert.",
+                                Err(_) => "Reconnect konnte nicht ausgelöst werden.",
+                            };
+                            let _ = handle
+                                .notification()
+                                .builder()
+                                .title("FritzBoxApp")
+                                .body(body)
+                                .show();
+                        }
+                    }
+                });
+            }
             "quit" => app.exit(0),
             _ => {}
         })
@@ -549,6 +861,11 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+fn format_mbit_tooltip(bytes_per_sec: u64) -> String {
+    let mbit = (bytes_per_sec as f64 * 8.0) / 1_000_000.0;
+    format!("{mbit:.1} Mbit/s").replace('.', ",")
+}
+
 fn spawn_throughput_poller(app: AppHandle, store: Arc<ThroughputStore>) {
     tauri::async_runtime::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(2));
@@ -564,12 +881,87 @@ fn spawn_throughput_poller(app: AppHandle, store: Arc<ThroughputStore>) {
                 continue;
             };
             if let Ok(sample) = client.get_throughput_sample().await {
+                let ts_sec = (sample.timestamp_ms / 1000) as i64;
                 let _ = store.record_sample(
-                    (sample.timestamp_ms / 1000) as i64,
+                    ts_sec,
                     sample.downstream_bytes_per_sec,
                     sample.upstream_bytes_per_sec,
                 );
+                if let (Some(rx), Some(tx)) = (sample.total_bytes_received, sample.total_bytes_sent)
+                {
+                    let _ = store.record_volume_counters(ts_sec, rx, tx);
+                }
+                if let Some(tray) = app.tray_by_id("main-tray") {
+                    let tip = format!(
+                        "FritzBoxApp — ↓ {} · ↑ {}",
+                        format_mbit_tooltip(sample.downstream_bytes_per_sec),
+                        format_mbit_tooltip(sample.upstream_bytes_per_sec)
+                    );
+                    let _ = tray.set_tooltip(Some(tip));
+                }
                 let _ = app.emit("throughput-sample", sample);
+            }
+        }
+    });
+}
+
+fn spawn_hosts_poller(app: AppHandle, store: Arc<ThroughputStore>) {
+    tauri::async_runtime::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(60));
+        loop {
+            interval.tick().await;
+            let Ok(config) = build_saved_config(&app) else {
+                continue;
+            };
+            if config.normalized_host().is_empty() || config.password.is_empty() {
+                continue;
+            }
+            let Ok(client) = Tr064Client::new(config) else {
+                continue;
+            };
+            if let Ok(hosts) = client.get_network_hosts().await {
+                let now_sec = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs() as i64)
+                    .unwrap_or(0);
+                let snapshots: Vec<HostSnapshot> = hosts
+                    .iter()
+                    .map(|h| HostSnapshot {
+                        mac: h.mac_address.clone(),
+                        name: h.name.clone(),
+                        ip_address: h.ip_address.clone(),
+                        active: h.active,
+                    })
+                    .collect();
+
+                if let Ok(new_devices) = store.record_hosts_snapshot(now_sec, &snapshots) {
+                    if !new_devices.is_empty() {
+                        let notify_enabled = settings_store(&app)
+                            .and_then(|s| s.load().map_err(|e| e.to_string()))
+                            .map(|cfg| cfg.desktop_notifications)
+                            .unwrap_or(true);
+                        if notify_enabled {
+                            for dev in new_devices {
+                                let body = format!(
+                                    "{} ({}) · {}",
+                                    dev.name,
+                                    if dev.ip_address.is_empty() {
+                                        "Keine IP"
+                                    } else {
+                                        &dev.ip_address
+                                    },
+                                    dev.mac
+                                );
+                                let _ = app
+                                    .notification()
+                                    .builder()
+                                    .title("Neues Gerät im Heimnetz")
+                                    .body(body)
+                                    .show();
+                            }
+                        }
+                    }
+                }
             }
         }
     });
@@ -694,7 +1086,8 @@ pub fn run() {
             });
 
             setup_tray(app.handle())?;
-            spawn_throughput_poller(app.handle().clone(), throughput_store);
+            spawn_throughput_poller(app.handle().clone(), Arc::clone(&throughput_store));
+            spawn_hosts_poller(app.handle().clone(), throughput_store);
             spawn_callmonitor_listener(app.handle().clone(), callmonitor_status);
             Ok(())
         })
@@ -716,14 +1109,24 @@ pub fn run() {
             save_connection_settings,
             clear_stored_password,
             test_fritz_connection,
+            test_collector_server,
             get_internet_status,
             get_throughput_sample,
             get_throughput_history,
+            get_volume_history,
             get_network_hosts,
             wake_on_lan,
+            set_host_wan_access,
+            get_device_presence,
+            reconnect_internet,
+            block_phone_number,
             get_system_status,
             get_smart_home_devices,
             set_smart_home_switch,
+            set_smart_home_target_temp,
+            get_smart_home_history,
+            get_dsl_line_info,
+            get_dsl_history,
             get_call_list,
             get_phonebook_contacts,
             get_tam_overview,

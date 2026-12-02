@@ -15,7 +15,7 @@ pub use aha::SmartHomeDevice;
 pub use callmonitor::{CallMonitorEvent, CallMonitorEventKind};
 pub use error::{FritzError, Result};
 pub use hosts::NetworkHost;
-pub use internet::{InternetStatus, ThroughputSample};
+pub use internet::{DslLineInfo, InternetStatus, ThroughputSample};
 pub use system::{DeviceLogEntry, SystemStatus, UpdateInfo};
 pub use telephony::{CallEntry, PhonebookContact, TamInfo, TamMessage};
 pub use wlan::WlanNetworkInfo;

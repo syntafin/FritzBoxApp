@@ -14,3 +14,6 @@ Thumbs.db
 *.db-shm
 *.db-wal
 .env
+collector.env
+fritzbox-collector.zip
+server/data/

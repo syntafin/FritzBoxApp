@@ -16,6 +16,7 @@ fritz-api = { path = "../crates/fritz-api" }
 fritz-store = { path = "../crates/fritz-store" }
 keyring = { version = "3", features = ["windows-native"] }
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2", features = ["tray-icon"] }

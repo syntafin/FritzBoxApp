@@ -1,0 +1,12 @@
+[package]
+name = "fritz-server"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+axum = "0.7"
+fritz-api = { path = "../fritz-api" }
+fritz-store = { path = "../fritz-store" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true

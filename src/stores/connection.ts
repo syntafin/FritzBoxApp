@@ -8,7 +8,15 @@ export interface LoadedSettings {
   acceptInvalidCerts: boolean;
   minimizeToTray: boolean;
   desktopNotifications: boolean;
+  collectorUrl: string;
+  collectorToken: string;
   hasStoredPassword: boolean;
+}
+
+export interface CollectorHealth {
+  ok: boolean;
+  version: string;
+  fritzHost: string;
 }
 
 export interface DeviceInfo {
@@ -45,6 +53,10 @@ export const useConnectionStore = defineStore("connection", {
     acceptInvalidCerts: true,
     minimizeToTray: true,
     desktopNotifications: true,
+    collectorUrl: "",
+    collectorToken: "",
+    collectorTesting: false,
+    collectorTestResult: null as { ok: boolean; message: string } | null,
     autostartEnabled: false,
     autostartBusy: false,
     hasStoredPassword: false,
@@ -69,6 +81,8 @@ export const useConnectionStore = defineStore("connection", {
         this.acceptInvalidCerts = loaded.acceptInvalidCerts;
         this.minimizeToTray = loaded.minimizeToTray;
         this.desktopNotifications = loaded.desktopNotifications;
+        this.collectorUrl = loaded.collectorUrl || "";
+        this.collectorToken = loaded.collectorToken || "";
         this.hasStoredPassword = loaded.hasStoredPassword;
         try {
           this.autostartEnabled = await invoke<boolean>("get_autostart_enabled");
@@ -96,6 +110,8 @@ export const useConnectionStore = defineStore("connection", {
             acceptInvalidCerts: this.acceptInvalidCerts,
             minimizeToTray: this.minimizeToTray,
             desktopNotifications: this.desktopNotifications,
+            collectorUrl: this.collectorUrl,
+            collectorToken: this.collectorToken,
           },
         });
         this.host = saved.host;
@@ -104,6 +120,8 @@ export const useConnectionStore = defineStore("connection", {
         this.acceptInvalidCerts = saved.acceptInvalidCerts;
         this.minimizeToTray = saved.minimizeToTray;
         this.desktopNotifications = saved.desktopNotifications;
+        this.collectorUrl = saved.collectorUrl || "";
+        this.collectorToken = saved.collectorToken || "";
         this.hasStoredPassword = saved.hasStoredPassword;
         this.password = "";
         this.saveMessage = "Verbindungsdaten gespeichert (Passwort im Windows-Tresor).";
@@ -175,6 +193,28 @@ export const useConnectionStore = defineStore("connection", {
         this.errorMessage = String(err);
       } finally {
         this.autostartBusy = false;
+      }
+    },
+
+    async testCollectorServer() {
+      this.collectorTesting = true;
+      this.collectorTestResult = null;
+      try {
+        const res = await invoke<CollectorHealth>("test_collector_server", {
+          url: this.collectorUrl,
+          token: this.collectorToken,
+        });
+        this.collectorTestResult = {
+          ok: true,
+          message: `NAS-Server erreichbar (v${res.version}, FRITZ!Box: ${res.fritzHost}).`,
+        };
+      } catch (err) {
+        this.collectorTestResult = {
+          ok: false,
+          message: String(err),
+        };
+      } finally {
+        this.collectorTesting = false;
       }
     },
   },
