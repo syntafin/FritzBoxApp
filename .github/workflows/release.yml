@@ -36,6 +36,16 @@ jobs:
         with:
           workspaces: "."
 
+      - name: Sync version with Git tag (if triggered by v* tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $ver = "${{ github.ref_name }}".TrimStart('v')
+          Write-Host "Syncing version to $ver"
+          (Get-Content src-tauri/tauri.conf.json -Raw) -replace '"version":\s*"[^"]+"', "`"version`": `"$ver`"" | Set-Content src-tauri/tauri.conf.json -NoNewline
+          (Get-Content package.json -Raw) -replace '"version":\s*"[^"]+"', "`"version`": `"$ver`"" | Set-Content package.json -NoNewline
+          (Get-Content Cargo.toml -Raw) -replace 'version\s*=\s*"[^"]+"', "version = `"$ver`"" | Set-Content Cargo.toml -NoNewline
+
       - name: Install frontend dependencies
         run: npm ci
 
