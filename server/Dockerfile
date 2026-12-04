@@ -1,3 +1,11 @@
+FROM node:22-slim AS web-builder
+
+WORKDIR /web
+COPY package.json package-lock.json tsconfig.json vite.config.ts index.html ./
+COPY public public
+COPY src src
+RUN npm ci && npm run build
+
 FROM rust:slim-bookworm AS builder
 
 WORKDIR /app
@@ -16,9 +24,11 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /app/target/release/fritz-server /usr/local/bin/fritz-server
+COPY --from=web-builder /web/dist /app/web
 
 ENV BIND_ADDR=0.0.0.0:8787
 ENV DATA_DIR=/data
+ENV WEB_DIR=/app/web
 
 VOLUME ["/data"]
 EXPOSE 8787

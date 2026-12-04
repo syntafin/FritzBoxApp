@@ -1,6 +1,6 @@
 import { defineStore } from "pinia";
-import { invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { UnlistenFn } from "@tauri-apps/api/event";
+import { callBackend, listenBackend } from "../api/backend";
 
 export interface InternetStatus {
   connected: boolean;
@@ -229,16 +229,16 @@ export const useFritzStore = defineStore("fritz", {
   actions: {
     async startLiveThroughput() {
       if (!unlistenThroughput) {
-        unlistenThroughput = await listen<ThroughputSample>(
+        unlistenThroughput = await listenBackend<ThroughputSample>(
           "throughput-sample",
-          (event) => {
-            this.pushSample(event.payload);
+          (payload) => {
+            this.pushSample(payload);
             this.throughputError = null;
           }
         );
       }
       try {
-        const sample = await invoke<ThroughputSample>("get_throughput_sample");
+        const sample = await callBackend<ThroughputSample>("get_throughput_sample");
         this.pushSample(sample);
         this.throughputError = null;
       } catch (err) {
@@ -260,7 +260,7 @@ export const useFritzStore = defineStore("fritz", {
       this.internetLoading = true;
       this.internetError = null;
       try {
-        this.internet = await invoke<InternetStatus>("get_internet_status");
+        this.internet = await callBackend<InternetStatus>("get_internet_status");
       } catch (err) {
         this.internetError = String(err);
       } finally {
@@ -272,7 +272,7 @@ export const useFritzStore = defineStore("fritz", {
       this.hostsLoading = true;
       this.hostsError = null;
       try {
-        this.hosts = await invoke<NetworkHost[]>("get_network_hosts");
+        this.hosts = await callBackend<NetworkHost[]>("get_network_hosts");
       } catch (err) {
         this.hostsError = String(err);
       } finally {
@@ -283,7 +283,7 @@ export const useFritzStore = defineStore("fritz", {
     async wakeHost(macAddress: string, name: string) {
       this.wolStatus = null;
       try {
-        await invoke("wake_on_lan", { macAddress });
+        await callBackend("wake_on_lan", { macAddress });
         this.wolStatus = {
           mac: macAddress,
           ok: true,
@@ -300,7 +300,7 @@ export const useFritzStore = defineStore("fritz", {
 
     async fetchDevicePresence() {
       try {
-        this.devicePresence = await invoke<DevicePresence[]>("get_device_presence");
+        this.devicePresence = await callBackend<DevicePresence[]>("get_device_presence");
       } catch {
         // Presence is optional local telemetry
       }
@@ -310,7 +310,7 @@ export const useFritzStore = defineStore("fritz", {
       this.hostActionIp = ipAddress;
       this.wolStatus = null;
       try {
-        await invoke("set_host_wan_access", { ipAddress, disallow });
+        await callBackend("set_host_wan_access", { ipAddress, disallow });
         const host = this.hosts.find((h) => h.ipAddress === ipAddress);
         if (host) {
           host.disallowed = disallow;
@@ -337,7 +337,7 @@ export const useFritzStore = defineStore("fritz", {
       this.reconnectBusy = true;
       this.reconnectMessage = null;
       try {
-        await invoke("reconnect_internet");
+        await callBackend("reconnect_internet");
         this.reconnectMessage = {
           ok: true,
           text: "Reconnect ausgelöst. Die FRITZ!Box baut die Verbindung neu auf...",
@@ -359,7 +359,7 @@ export const useFritzStore = defineStore("fritz", {
       this.systemLoading = true;
       this.systemError = null;
       try {
-        this.system = await invoke<SystemStatus>("get_system_status");
+        this.system = await callBackend<SystemStatus>("get_system_status");
       } catch (err) {
         this.systemError = String(err);
       } finally {
@@ -374,7 +374,7 @@ export const useFritzStore = defineStore("fritz", {
       this.historyLoading = true;
       this.historyError = null;
       try {
-        this.historyData = await invoke<HistoryResponse>(
+        this.historyData = await callBackend<HistoryResponse>(
           "get_throughput_history",
           { range: this.historyRange }
         );
@@ -392,7 +392,7 @@ export const useFritzStore = defineStore("fritz", {
       this.volumeLoading = true;
       this.volumeError = null;
       try {
-        this.volumeData = await invoke<VolumeHistoryResponse>(
+        this.volumeData = await callBackend<VolumeHistoryResponse>(
           "get_volume_history",
           { range: this.volumeRange }
         );
@@ -407,7 +407,7 @@ export const useFritzStore = defineStore("fritz", {
       this.smartLoading = true;
       this.smartError = null;
       try {
-        this.smartDevices = await invoke<SmartHomeDevice[]>(
+        this.smartDevices = await callBackend<SmartHomeDevice[]>(
           "get_smart_home_devices"
         );
       } catch (err) {
@@ -421,7 +421,7 @@ export const useFritzStore = defineStore("fritz", {
       this.switchingAin = ain;
       this.smartError = null;
       try {
-        const resultingState = await invoke<boolean>("set_smart_home_switch", {
+        const resultingState = await callBackend<boolean>("set_smart_home_switch", {
           ain,
           turnOn,
         });
@@ -444,7 +444,7 @@ export const useFritzStore = defineStore("fritz", {
       this.switchingAin = ain;
       this.smartError = null;
       try {
-        const effective = await invoke<number>("set_smart_home_target_temp", {
+        const effective = await callBackend<number>("set_smart_home_target_temp", {
           ain,
           tempCelsius,
         });
@@ -462,7 +462,7 @@ export const useFritzStore = defineStore("fritz", {
     async fetchSmartHomeHistory(ain: string, range: HistoryRange) {
       this.smartHistoryLoading = true;
       try {
-        this.smartHistoryPoints = await invoke<SmartHomeHistoryPoint[]>(
+        this.smartHistoryPoints = await callBackend<SmartHomeHistoryPoint[]>(
           "get_smart_home_history",
           { ain, range }
         );
@@ -475,7 +475,7 @@ export const useFritzStore = defineStore("fritz", {
 
     async fetchDslInfo() {
       try {
-        this.dslInfo = await invoke<DslLineInfo | null>("get_dsl_line_info");
+        this.dslInfo = await callBackend<DslLineInfo | null>("get_dsl_line_info");
       } catch {
         this.dslInfo = null;
       }
@@ -485,7 +485,7 @@ export const useFritzStore = defineStore("fritz", {
       this.wlanLoading = true;
       this.wlanError = null;
       try {
-        this.wlanNetworks = await invoke<WlanNetworkView[]>("get_wlan_networks");
+        this.wlanNetworks = await callBackend<WlanNetworkView[]>("get_wlan_networks");
       } catch (err) {
         this.wlanError = String(err);
       } finally {
@@ -497,7 +497,7 @@ export const useFritzStore = defineStore("fritz", {
       this.wlanSwitchingIndex = serviceIndex;
       this.wlanError = null;
       try {
-        this.wlanNetworks = await invoke<WlanNetworkView[]>("set_wlan_enabled", {
+        this.wlanNetworks = await callBackend<WlanNetworkView[]>("set_wlan_enabled", {
           serviceIndex,
           enabled,
         });
@@ -512,7 +512,7 @@ export const useFritzStore = defineStore("fritz", {
       this.deviceLogLoading = true;
       this.deviceLogError = null;
       try {
-        this.deviceLog = await invoke<DeviceLogEntry[]>("get_device_log");
+        this.deviceLog = await callBackend<DeviceLogEntry[]>("get_device_log");
       } catch (err) {
         this.deviceLogError = String(err);
       } finally {

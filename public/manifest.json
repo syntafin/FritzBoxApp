@@ -1,0 +1,9 @@
+{
+  "name": "FritzBoxApp",
+  "short_name": "FritzBox",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#111418",
+  "theme_color": "#b42318",
+  "lang": "de"
+}

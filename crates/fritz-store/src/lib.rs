@@ -30,6 +30,14 @@ fn default_true() -> bool {
     true
 }
 
+fn default_dialer_mode() -> String {
+    "uri".into()
+}
+
+fn default_dialer_scheme() -> String {
+    "tel".into()
+}
+
 /// Non-sensitive connection & app settings stored on disk (password lives in OS keyring).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -46,6 +54,14 @@ pub struct ConnectionSettings {
     pub collector_url: String,
     #[serde(default)]
     pub collector_token: String,
+    #[serde(default = "default_true")]
+    pub server_proxy_live: bool,
+    #[serde(default = "default_dialer_mode")]
+    pub dialer_mode: String,
+    #[serde(default = "default_dialer_scheme")]
+    pub dialer_scheme: String,
+    #[serde(default)]
+    pub dialer_exe_path: String,
 }
 
 impl Default for ConnectionSettings {
@@ -59,6 +75,10 @@ impl Default for ConnectionSettings {
             desktop_notifications: true,
             collector_url: String::new(),
             collector_token: String::new(),
+            server_proxy_live: true,
+            dialer_mode: default_dialer_mode(),
+            dialer_scheme: default_dialer_scheme(),
+            dialer_exe_path: String::new(),
         }
     }
 }

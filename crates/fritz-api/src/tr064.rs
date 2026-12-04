@@ -200,6 +200,105 @@ impl Tr064Client {
 
         Ok(text)
     }
+
+    /// Downloads binary bytes (such as TAM voice messages via `/download.lua?path=...`)
+    /// from the TR-064 port (49000/49443), supporting both optional `sid` and HTTP Digest Auth.
+    pub async fn get_tr064_bytes(&self, path_or_url: &str, sid: Option<&str>) -> Result<Vec<u8>> {
+        let trimmed = path_or_url.trim();
+        let base_url = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+            trimmed.to_string()
+        } else {
+            let normalized = if trimmed.starts_with('/') {
+                trimmed.to_string()
+            } else {
+                format!("/{trimmed}")
+            };
+            format!("{}{}", self.config.tr064_base_url(), normalized)
+        };
+
+        let url = match sid {
+            Some(s) if !s.is_empty() && !base_url.contains("sid=") => {
+                if base_url.contains('?') {
+                    format!("{base_url}&sid={s}")
+                } else {
+                    format!("{base_url}?sid={s}")
+                }
+            }
+            _ => base_url,
+        };
+
+        let parsed = url::Url::parse(&url)
+            .map_err(|e| FritzError::InvalidConfig(format!("Ungültige URL: {e}")))?;
+        let mut uri_for_digest = parsed.path().to_string();
+        if let Some(q) = parsed.query() {
+            uri_for_digest.push('?');
+            uri_for_digest.push_str(q);
+        }
+
+        let initial = self.http.get(&url).send().await?;
+        let response = if initial.status() == StatusCode::UNAUTHORIZED {
+            let www_auth = initial
+                .headers()
+                .get(WWW_AUTHENTICATE)
+                .and_then(|v| v.to_str().ok())
+                .ok_or_else(|| {
+                    FritzError::AuthFailed(
+                        "401 Unauthorized ohne WWW-Authenticate-Header.".into(),
+                    )
+                })?;
+
+            let challenge = DigestChallenge::parse(www_auth)?;
+            let cnonce = format!("{:016x}", simple_cnonce());
+            let auth_header = challenge.authorization_header(
+                &self.config.username,
+                &self.config.password,
+                "GET",
+                &uri_for_digest,
+                &cnonce,
+                1,
+            )?;
+
+            self.http
+                .get(&url)
+                .header(AUTHORIZATION, auth_header)
+                .send()
+                .await?
+        } else {
+            initial
+        };
+
+        let status = response.status();
+        if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
+            return Err(FritzError::AuthFailed(
+                "Zugriff auf Sprachnachricht verweigert (SID abgelaufen oder fehlende Berechtigung)."
+                    .into(),
+            ));
+        }
+
+        let content_type = response
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_lowercase();
+
+        if !status.is_success() {
+            let body = response.text().await.unwrap_or_default();
+            return Err(FritzError::HttpStatus {
+                status: status.as_u16(),
+                body: body.chars().take(240).collect(),
+            });
+        }
+
+        if content_type.contains("text/html") {
+            return Err(FritzError::HttpStatus {
+                status: 404,
+                body: "FRITZ!Box lieferte HTML statt Audio-Daten.".into(),
+            });
+        }
+
+        Ok(response.bytes().await?.to_vec())
+    }
 }
 
 fn simple_cnonce() -> u64 {

@@ -67,6 +67,10 @@ pub struct LoadedSettings {
     pub desktop_notifications: bool,
     pub collector_url: String,
     pub collector_token: String,
+    pub server_proxy_live: bool,
+    pub dialer_mode: String,
+    pub dialer_scheme: String,
+    pub dialer_exe_path: String,
     pub has_stored_password: bool,
 }
 
@@ -86,10 +90,26 @@ pub struct SettingsPayload {
     pub collector_url: String,
     #[serde(default)]
     pub collector_token: String,
+    #[serde(default = "default_true")]
+    pub server_proxy_live: bool,
+    #[serde(default = "default_dialer_mode")]
+    pub dialer_mode: String,
+    #[serde(default = "default_dialer_scheme")]
+    pub dialer_scheme: String,
+    #[serde(default)]
+    pub dialer_exe_path: String,
 }
 
 fn default_true() -> bool {
     true
+}
+
+fn default_dialer_mode() -> String {
+    "uri".into()
+}
+
+fn default_dialer_scheme() -> String {
+    "tel".into()
 }
 
 fn settings_store(app: &AppHandle) -> Result<SettingsStore, String> {
@@ -133,6 +153,10 @@ fn load_connection_settings(app: AppHandle) -> Result<LoadedSettings, String> {
         desktop_notifications: settings.desktop_notifications,
         collector_url: settings.collector_url,
         collector_token: settings.collector_token,
+        server_proxy_live: settings.server_proxy_live,
+        dialer_mode: settings.dialer_mode,
+        dialer_scheme: settings.dialer_scheme,
+        dialer_exe_path: settings.dialer_exe_path,
         has_stored_password,
     })
 }
@@ -144,6 +168,15 @@ fn save_connection_settings(
     payload: SettingsPayload,
 ) -> Result<LoadedSettings, String> {
     let store = settings_store(&app)?;
+    let dialer_mode = match payload.dialer_mode.trim() {
+        "executable" => "executable".to_string(),
+        _ => "uri".to_string(),
+    };
+    let dialer_scheme = match payload.dialer_scheme.trim() {
+        "sip" => "sip".to_string(),
+        "callto" => "callto".to_string(),
+        _ => "tel".to_string(),
+    };
     let settings = ConnectionSettings {
         host: payload.host.trim().to_string(),
         username: payload.username.trim().to_string(),
@@ -153,6 +186,10 @@ fn save_connection_settings(
         desktop_notifications: payload.desktop_notifications,
         collector_url: payload.collector_url.trim().trim_end_matches('/').to_string(),
         collector_token: payload.collector_token.trim().to_string(),
+        server_proxy_live: payload.server_proxy_live,
+        dialer_mode,
+        dialer_scheme,
+        dialer_exe_path: payload.dialer_exe_path.trim().to_string(),
     };
 
     store
@@ -178,6 +215,10 @@ fn save_connection_settings(
         desktop_notifications: settings.desktop_notifications,
         collector_url: settings.collector_url,
         collector_token: settings.collector_token,
+        server_proxy_live: settings.server_proxy_live,
+        dialer_mode: settings.dialer_mode,
+        dialer_scheme: settings.dialer_scheme,
+        dialer_exe_path: settings.dialer_exe_path,
         has_stored_password,
     })
 }
@@ -221,6 +262,10 @@ async fn get_throughput_sample(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<ThroughputSample, String> {
+    if let Some((base, token)) = load_live_proxy_config(&app) {
+        return collector_get_json::<ThroughputSample>(&base, &token, "/api/throughput/latest").await;
+    }
+
     let config = build_saved_config(&app)?;
     let client = Tr064Client::new(config).map_err(|e| e.to_string())?;
     let sample = client
@@ -261,13 +306,26 @@ fn load_collector_config(app: &AppHandle) -> Option<(String, String)> {
     }
 }
 
+fn load_live_proxy_config(app: &AppHandle) -> Option<(String, String)> {
+    let settings = settings_store(app).ok()?.load().ok()?;
+    if !settings.server_proxy_live {
+        return None;
+    }
+    let url = settings.collector_url.trim().trim_end_matches('/').to_string();
+    if url.is_empty() {
+        None
+    } else {
+        Some((url, settings.collector_token.trim().to_string()))
+    }
+}
+
 async fn collector_get_json<T: serde::de::DeserializeOwned>(
     base_url: &str,
     token: &str,
     path_and_query: &str,
 ) -> Result<T, String> {
     let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(6))
+        .timeout(Duration::from_secs(10))
         .build()
         .map_err(|e| format!("HTTP-Client-Fehler: {e}"))?;
     let url = format!("{base_url}{path_and_query}");
@@ -285,7 +343,53 @@ async fn collector_get_json<T: serde::de::DeserializeOwned>(
         .await
         .map_err(|e| format!("Antwort vom NAS-Server ungültig: {e}"))?;
     if !status.is_success() {
-        return Err(format!("NAS-Server meldet HTTP {}", status.as_u16()));
+        let detail = text.trim();
+        return if detail.is_empty() {
+            Err(format!("NAS-Server meldet HTTP {}", status.as_u16()))
+        } else {
+            Err(format!("NAS-Server (HTTP {}): {detail}", status.as_u16()))
+        };
+    }
+    serde_json::from_str::<T>(&text)
+        .map_err(|e| format!("NAS-Server-JSON konnte nicht gelesen werden: {e}"))
+}
+
+async fn collector_post_json<B: serde::Serialize, T: serde::de::DeserializeOwned>(
+    base_url: &str,
+    token: &str,
+    path: &str,
+    body: &B,
+) -> Result<T, String> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(12))
+        .build()
+        .map_err(|e| format!("HTTP-Client-Fehler: {e}"))?;
+    let url = format!("{base_url}{path}");
+    let body_json = serde_json::to_string(body)
+        .map_err(|e| format!("JSON-Serialisierung fehlgeschlagen: {e}"))?;
+    let mut req = client
+        .post(&url)
+        .header("Content-Type", "application/json")
+        .body(body_json);
+    if !token.is_empty() {
+        req = req.header("Authorization", format!("Bearer {token}"));
+    }
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| format!("NAS-Server nicht erreichbar ({url}): {e}"))?;
+    let status = resp.status();
+    let text = resp
+        .text()
+        .await
+        .map_err(|e| format!("Antwort vom NAS-Server ungültig: {e}"))?;
+    if !status.is_success() {
+        let detail = text.trim();
+        return if detail.is_empty() {
+            Err(format!("NAS-Server meldet HTTP {}", status.as_u16()))
+        } else {
+            Err(format!("NAS-Server (HTTP {}): {detail}", status.as_u16()))
+        };
     }
     serde_json::from_str::<T>(&text)
         .map_err(|e| format!("NAS-Server-JSON konnte nicht gelesen werden: {e}"))
@@ -346,6 +450,9 @@ async fn get_volume_history(
 
 #[tauri::command]
 async fn get_network_hosts(app: AppHandle) -> Result<Vec<NetworkHost>, String> {
+    if let Some((base, token)) = load_live_proxy_config(&app) {
+        return collector_get_json::<Vec<NetworkHost>>(&base, &token, "/api/hosts").await;
+    }
     let config = build_saved_config(&app)?;
     let client = Tr064Client::new(config).map_err(|e| e.to_string())?;
     client.get_network_hosts().await.map_err(|e| e.to_string())
@@ -439,6 +546,11 @@ async fn get_smart_home_devices(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Vec<SmartHomeDevice>, String> {
+    if let Some((base, token)) = load_live_proxy_config(&app) {
+        return collector_get_json::<Vec<SmartHomeDevice>>(&base, &token, "/api/smarthome/devices")
+            .await;
+    }
+
     let config = build_saved_config(&app)?;
     let client = AhaClient::new(config).map_err(|e| e.to_string())?;
     let sid = get_or_login_aha_sid(&client, &state).await?;
@@ -486,6 +598,25 @@ async fn set_smart_home_target_temp(
     ain: String,
     temp_celsius: f32,
 ) -> Result<f32, String> {
+    if let Some((base, token)) = load_live_proxy_config(&app) {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Body<'a> {
+            ain: &'a str,
+            temp_celsius: f32,
+        }
+        return collector_post_json(
+            &base,
+            &token,
+            "/api/smarthome/target-temp",
+            &Body {
+                ain: &ain,
+                temp_celsius,
+            },
+        )
+        .await;
+    }
+
     let config = build_saved_config(&app)?;
     let client = AhaClient::new(config).map_err(|e| e.to_string())?;
     let sid = get_or_login_aha_sid(&client, &state).await?;
@@ -539,6 +670,10 @@ async fn get_dsl_line_info(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Option<DslLineInfo>, String> {
+    if let Some((base, token)) = load_live_proxy_config(&app) {
+        return collector_get_json::<Option<DslLineInfo>>(&base, &token, "/api/dsl/info").await;
+    }
+
     let config = build_saved_config(&app)?;
     let client = Tr064Client::new(config).map_err(|e| e.to_string())?;
     let info = client
@@ -587,6 +722,25 @@ async fn set_smart_home_switch(
     ain: String,
     turn_on: bool,
 ) -> Result<bool, String> {
+    if let Some((base, token)) = load_live_proxy_config(&app) {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Body<'a> {
+            ain: &'a str,
+            turn_on: bool,
+        }
+        return collector_post_json(
+            &base,
+            &token,
+            "/api/smarthome/switch",
+            &Body {
+                ain: &ain,
+                turn_on,
+            },
+        )
+        .await;
+    }
+
     let config = build_saved_config(&app)?;
     let client = AhaClient::new(config).map_err(|e| e.to_string())?;
     let sid = get_or_login_aha_sid(&client, &state).await?;
@@ -638,6 +792,20 @@ async fn get_tam_message_audio(
     state: State<'_, AppState>,
     path: String,
 ) -> Result<String, String> {
+    if let Some((base, token)) = load_live_proxy_config(&app) {
+        let mut encoded = String::new();
+        for b in path.as_bytes() {
+            match *b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                    encoded.push(*b as char);
+                }
+                _ => encoded.push_str(&format!("%{:02X}", b)),
+            }
+        }
+        let q = format!("/api/telephony/tam/audio?path={encoded}");
+        return collector_get_json::<String>(&base, &token, &q).await;
+    }
+
     let config = build_saved_config(&app)?;
     let client = AhaClient::new(config).map_err(|e| e.to_string())?;
     let sid = get_or_login_aha_sid(&client, &state).await?;
@@ -789,6 +957,103 @@ async fn get_device_log(app: AppHandle) -> Result<Vec<DeviceLogEntry>, String> {
     client.get_device_log().await.map_err(|e| e.to_string())
 }
 
+fn sanitize_dial_target(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Bitte eine Rufnummer angeben.".into());
+    }
+    let cleaned: String = if trimmed.contains('@') {
+        trimmed
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '*' | '#' | '@' | '.' | '-' | '_'))
+            .collect()
+    } else {
+        trimmed
+            .chars()
+            .filter(|c| c.is_ascii_digit() || matches!(c, '+' | '*' | '#'))
+            .collect()
+    };
+
+    if cleaned.is_empty() || cleaned.len() > 128 {
+        return Err("Ungültige Rufnummer oder SIP-Adresse.".into());
+    }
+    Ok(cleaned)
+}
+
+fn launch_dialer_uri(scheme: &str, target: &str) -> Result<(), String> {
+    let normalized_scheme = match scheme {
+        "sip" => "sip",
+        "callto" => "callto",
+        _ => "tel",
+    };
+    let uri = format!("{normalized_scheme}:{target}");
+
+    #[cfg(target_os = "windows")]
+    let spawn_res = std::process::Command::new("explorer.exe").arg(&uri).spawn();
+
+    #[cfg(target_os = "macos")]
+    let spawn_res = std::process::Command::new("open").arg(&uri).spawn();
+
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    let spawn_res = std::process::Command::new("xdg-open").arg(&uri).spawn();
+
+    spawn_res
+        .map(|_| ())
+        .map_err(|e| format!("URI-Handler ({normalized_scheme}:) konnte nicht gestartet werden: {e}"))
+}
+
+fn launch_dialer_exe(exe_path: &str, target: &str) -> Result<(), String> {
+    let path = std::path::Path::new(exe_path);
+    if !path.is_file() {
+        return Err(format!("SIP-Client wurde nicht gefunden: {exe_path}"));
+    }
+    std::process::Command::new(path)
+        .arg(target)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("SIP-Client konnte nicht gestartet werden: {e}"))
+}
+
+#[tauri::command]
+fn dial_number(app: AppHandle, number: String) -> Result<String, String> {
+    let target = sanitize_dial_target(&number)?;
+    let settings = settings_store(&app)?
+        .load()
+        .map_err(|e| format!("Einstellungen konnten nicht geladen werden: {e}"))?;
+
+    let exe = settings.dialer_exe_path.trim();
+    if settings.dialer_mode == "executable" {
+        if exe.is_empty() {
+            return Err(
+                "Kein Programmpfad für den SIP-Client hinterlegt (siehe Verbindung -> SIP-Client)."
+                    .into(),
+            );
+        }
+        launch_dialer_exe(exe, &target)?;
+        let exe_name = std::path::Path::new(exe)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("SIP-Client");
+        return Ok(format!("{target} an {exe_name} übergeben."));
+    }
+
+    match launch_dialer_uri(&settings.dialer_scheme, &target) {
+        Ok(()) => Ok(format!("{}:{} an System-Handler übergeben.", settings.dialer_scheme, target)),
+        Err(uri_err) => {
+            if !exe.is_empty() {
+                launch_dialer_exe(exe, &target)?;
+                let exe_name = std::path::Path::new(exe)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("SIP-Client");
+                Ok(format!("{target} per Fallback an {exe_name} übergeben."))
+            } else {
+                Err(uri_err)
+            }
+        }
+    }
+}
+
 #[tauri::command]
 fn send_test_notification(app: AppHandle) -> Result<(), String> {
     app.notification()
@@ -871,26 +1136,40 @@ fn spawn_throughput_poller(app: AppHandle, store: Arc<ThroughputStore>) {
         let mut interval = tokio::time::interval(Duration::from_secs(2));
         loop {
             interval.tick().await;
-            let Ok(config) = build_saved_config(&app) else {
-                continue;
-            };
-            if config.normalized_host().is_empty() {
-                continue;
-            }
-            let Ok(client) = Tr064Client::new(config) else {
-                continue;
-            };
-            if let Ok(sample) = client.get_throughput_sample().await {
-                let ts_sec = (sample.timestamp_ms / 1000) as i64;
-                let _ = store.record_sample(
-                    ts_sec,
-                    sample.downstream_bytes_per_sec,
-                    sample.upstream_bytes_per_sec,
-                );
-                if let (Some(rx), Some(tx)) = (sample.total_bytes_received, sample.total_bytes_sent)
-                {
-                    let _ = store.record_volume_counters(ts_sec, rx, tx);
+            let sample_res = if let Some((base, token)) = load_live_proxy_config(&app) {
+                collector_get_json::<ThroughputSample>(&base, &token, "/api/throughput/latest")
+                    .await
+                    .ok()
+            } else {
+                let Ok(config) = build_saved_config(&app) else {
+                    continue;
+                };
+                if config.normalized_host().is_empty() {
+                    continue;
                 }
+                let Ok(client) = Tr064Client::new(config) else {
+                    continue;
+                };
+                match client.get_throughput_sample().await {
+                    Ok(sample) => {
+                        let ts_sec = (sample.timestamp_ms / 1000) as i64;
+                        let _ = store.record_sample(
+                            ts_sec,
+                            sample.downstream_bytes_per_sec,
+                            sample.upstream_bytes_per_sec,
+                        );
+                        if let (Some(rx), Some(tx)) =
+                            (sample.total_bytes_received, sample.total_bytes_sent)
+                        {
+                            let _ = store.record_volume_counters(ts_sec, rx, tx);
+                        }
+                        Some(sample)
+                    }
+                    Err(_) => None,
+                }
+            };
+
+            if let Some(sample) = sample_res {
                 if let Some(tray) = app.tray_by_id("main-tray") {
                     let tip = format!(
                         "FritzBoxApp — ↓ {} · ↑ {}",
@@ -910,16 +1189,24 @@ fn spawn_hosts_poller(app: AppHandle, store: Arc<ThroughputStore>) {
         let mut interval = tokio::time::interval(Duration::from_secs(60));
         loop {
             interval.tick().await;
-            let Ok(config) = build_saved_config(&app) else {
-                continue;
+            let hosts_opt = if let Some((base, token)) = load_live_proxy_config(&app) {
+                collector_get_json::<Vec<NetworkHost>>(&base, &token, "/api/hosts")
+                    .await
+                    .ok()
+            } else {
+                let Ok(config) = build_saved_config(&app) else {
+                    continue;
+                };
+                if config.normalized_host().is_empty() || config.password.is_empty() {
+                    continue;
+                }
+                let Ok(client) = Tr064Client::new(config) else {
+                    continue;
+                };
+                client.get_network_hosts().await.ok()
             };
-            if config.normalized_host().is_empty() || config.password.is_empty() {
-                continue;
-            }
-            let Ok(client) = Tr064Client::new(config) else {
-                continue;
-            };
-            if let Ok(hosts) = client.get_network_hosts().await {
+
+            if let Some(hosts) = hosts_opt {
                 let now_sec = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|d| d.as_secs() as i64)
@@ -1139,6 +1426,7 @@ pub fn run() {
             get_autostart_enabled,
             set_autostart_enabled,
             get_device_log,
+            dial_number,
             send_test_notification,
         ])
         .run(tauri::generate_context!())

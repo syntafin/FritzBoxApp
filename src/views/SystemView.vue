@@ -2,8 +2,11 @@
 import { computed, onMounted, ref, shallowRef } from "vue";
 import { check as checkAppUpdate, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
+import { isTauriRuntime } from "../api/backend";
 import { useFritzStore } from "../stores/fritz";
 import { formatUptime } from "../utils/format";
+
+const isDesktop = isTauriRuntime();
 
 const emit = defineEmits<{
   (e: "open-connection"): void;
@@ -185,8 +188,8 @@ function refreshAll() {
       </section>
     </template>
 
-    <!-- App Auto-Updater -->
-    <section class="panel" aria-labelledby="app-update-heading">
+    <!-- App Auto-Updater (Desktop only) -->
+    <section v-if="isDesktop" class="panel" aria-labelledby="app-update-heading">
       <div class="panel-header">
         <h2 id="app-update-heading">FritzBoxApp-Updates (Auto-Updater)</h2>
         <div class="actions">

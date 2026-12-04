@@ -1,6 +1,6 @@
 import { defineStore } from "pinia";
-import { invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { UnlistenFn } from "@tauri-apps/api/event";
+import { callBackend, listenBackend } from "../api/backend";
 
 export interface CallEntry {
   id: string;
@@ -101,6 +101,7 @@ export const useTelephonyStore = defineStore("telephony", {
     tamBulkBusy: false,
     blockingNumber: null as string | null,
     blockStatus: null as { ok: boolean; message: string } | null,
+    dialStatus: null as { ok: boolean; message: string } | null,
 
     callmonitorStatus: {
       connected: false,
@@ -133,17 +134,17 @@ export const useTelephonyStore = defineStore("telephony", {
 
     async startCallMonitorListeners() {
       if (!unlistenStatus) {
-        unlistenStatus = await listen<CallMonitorStatus>("callmonitor-status", (ev) => {
-          this.callmonitorStatus = ev.payload;
+        unlistenStatus = await listenBackend<CallMonitorStatus>("callmonitor-status", (payload) => {
+          this.callmonitorStatus = payload;
         });
       }
       if (!unlistenEvent) {
-        unlistenEvent = await listen<CallMonitorEvent>("callmonitor-event", (ev) => {
-          this.handleCallMonitorEvent(ev.payload);
+        unlistenEvent = await listenBackend<CallMonitorEvent>("callmonitor-event", (payload) => {
+          this.handleCallMonitorEvent(payload);
         });
       }
       try {
-        this.callmonitorStatus = await invoke<CallMonitorStatus>("get_callmonitor_status");
+        this.callmonitorStatus = await callBackend<CallMonitorStatus>("get_callmonitor_status");
       } catch {
         // Status will arrive via event stream
       }
@@ -192,7 +193,7 @@ export const useTelephonyStore = defineStore("telephony", {
       this.callsLoading = true;
       this.callsError = null;
       try {
-        this.calls = await invoke<CallEntry[]>("get_call_list");
+        this.calls = await callBackend<CallEntry[]>("get_call_list");
       } catch (err) {
         this.callsError = String(err);
       } finally {
@@ -204,7 +205,7 @@ export const useTelephonyStore = defineStore("telephony", {
       this.contactsLoading = true;
       this.contactsError = null;
       try {
-        this.contacts = await invoke<PhonebookContact[]>("get_phonebook_contacts");
+        this.contacts = await callBackend<PhonebookContact[]>("get_phonebook_contacts");
       } catch (err) {
         this.contactsError = String(err);
       } finally {
@@ -216,7 +217,7 @@ export const useTelephonyStore = defineStore("telephony", {
       this.tamLoading = true;
       this.tamError = null;
       try {
-        const overview = await invoke<TamOverview>("get_tam_overview");
+        const overview = await callBackend<TamOverview>("get_tam_overview");
         this.tams = overview.tams;
         this.tamMessages = overview.messages;
       } catch (err) {
@@ -237,7 +238,7 @@ export const useTelephonyStore = defineStore("telephony", {
       this.audioLoadingKey = key;
       this.tamError = null;
       try {
-        const dataUrl = await invoke<string>("get_tam_message_audio", {
+        const dataUrl = await callBackend<string>("get_tam_message_audio", {
           path: msg.path,
         });
         this.playingKey = key;
@@ -258,7 +259,7 @@ export const useTelephonyStore = defineStore("telephony", {
       this.tamActionKey = key;
       this.tamError = null;
       try {
-        await invoke("mark_tam_message", {
+        await callBackend("mark_tam_message", {
           tamIndex: msg.tamIndex,
           messageIndex: msg.messageIndex,
           markedAsRead,
@@ -276,7 +277,7 @@ export const useTelephonyStore = defineStore("telephony", {
       this.tamActionKey = key;
       this.tamError = null;
       try {
-        await invoke("delete_tam_message", {
+        await callBackend("delete_tam_message", {
           tamIndex: msg.tamIndex,
           messageIndex: msg.messageIndex,
         });
@@ -301,7 +302,7 @@ export const useTelephonyStore = defineStore("telephony", {
       this.tamError = null;
       try {
         for (const msg of unread) {
-          await invoke("mark_tam_message", {
+          await callBackend("mark_tam_message", {
             tamIndex: msg.tamIndex,
             messageIndex: msg.messageIndex,
             markedAsRead: true,
@@ -325,7 +326,7 @@ export const useTelephonyStore = defineStore("telephony", {
           (a, b) => b.messageIndex - a.messageIndex
         );
         for (const msg of sorted) {
-          await invoke("delete_tam_message", {
+          await callBackend("delete_tam_message", {
             tamIndex: msg.tamIndex,
             messageIndex: msg.messageIndex,
           });
@@ -345,7 +346,7 @@ export const useTelephonyStore = defineStore("telephony", {
       this.blockingNumber = number;
       this.blockStatus = null;
       try {
-        await invoke("block_phone_number", { number, label });
+        await callBackend("block_phone_number", { number, label });
         this.blockStatus = {
           ok: true,
           message: `Rufnummer ${number} wurde zur FRITZ!Box-Rufsperre hinzugefügt.`,
@@ -357,6 +358,21 @@ export const useTelephonyStore = defineStore("telephony", {
         };
       } finally {
         this.blockingNumber = null;
+      }
+    },
+
+    async dialNumber(number: string) {
+      const cleaned = number.trim();
+      if (!cleaned) return;
+      this.dialStatus = null;
+      try {
+        const message = await callBackend<string>("dial_number", { number: cleaned });
+        this.dialStatus = { ok: true, message };
+      } catch (err) {
+        this.dialStatus = {
+          ok: false,
+          message: `Anruf-Übergabe fehlgeschlagen: ${String(err)}`,
+        };
       }
     },
   },

@@ -178,6 +178,13 @@ const store = useConnectionStore();
           />
         </div>
 
+        <label class="checkbox-row">
+          <input v-model="store.serverProxyLive" type="checkbox" />
+          <span>
+            Smart Home & Live-Daten über Server beziehen (vermeidet doppelte FRITZ!Box-Sessions und Rate-Limits)
+          </span>
+        </label>
+
         <div class="actions">
           <button
             type="button"
@@ -192,6 +199,62 @@ const store = useConnectionStore();
             @click="store.saveSettings"
           >
             Einstellungen speichern
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="dialer-heading">
+      <h2 id="dialer-heading">Externer SIP-Client (z. B. MicroSIP)</h2>
+      <p class="field-hint" style="margin: 0 0 1rem">
+        Rufnummern aus Anrufliste, Telefonbuch und Anrufbeantworter werden per Klick an deinen
+        installierten SIP-Client übergeben. Standardmäßig wird der Windows-URI-Handler genutzt
+        (in MicroSIP unter <em>Einstellungen → Handle tel:/sip: links</em> aktivierbar); optional
+        kann eine EXE als Fallback oder Direktstart hinterlegt werden.
+      </p>
+
+      <div class="form-grid">
+        <div class="field">
+          <label for="dialer-mode">Übergabe-Modus</label>
+          <select id="dialer-mode" v-model="store.dialerMode">
+            <option value="uri">System-URI-Handler (mit optionalem EXE-Fallback)</option>
+            <option value="executable">Programm direkt starten (z. B. portable MicroSIP.exe)</option>
+          </select>
+        </div>
+
+        <div v-if="store.dialerMode === 'uri'" class="field">
+          <label for="dialer-scheme">URI-Protokoll</label>
+          <select id="dialer-scheme" v-model="store.dialerScheme">
+            <option value="tel">tel: (Standard)</option>
+            <option value="sip">sip:</option>
+            <option value="callto">callto:</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="dialer-exe">
+            {{
+              store.dialerMode === "executable"
+                ? "Programmpfad (microsip.exe)"
+                : "Fallback-Programmpfad (optional, z. B. microsip.exe)"
+            }}
+          </label>
+          <input
+            id="dialer-exe"
+            v-model="store.dialerExePath"
+            type="text"
+            placeholder="z. B. C:\Tools\MicroSIP\microsip.exe"
+            autocomplete="off"
+          />
+        </div>
+
+        <div class="actions">
+          <button
+            type="button"
+            :disabled="store.saving || store.loadingSettings"
+            @click="store.saveSettings"
+          >
+            {{ store.saving ? "Speichert..." : "Einstellungen speichern" }}
           </button>
         </div>
       </div>

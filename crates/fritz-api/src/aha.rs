@@ -246,7 +246,19 @@ impl AhaClient {
     }
 
     /// Downloads binary bytes (such as TAM voice messages) from a FRITZ!Box path using a valid SID.
+    /// Modern FRITZ!OS hosts `/download.lua` on the TR-064 port (49000/49443); older versions
+    /// serve it on the WebUI port (80/443). We try TR-064 first and fall back to WebUI.
     pub async fn download_bytes_with_sid(&self, sid: &str, path: &str) -> Result<Vec<u8>> {
+        if let Ok(tr064) = crate::tr064::Tr064Client::new(self.config.clone()) {
+            match tr064.get_tr064_bytes(path, Some(sid)).await {
+                Ok(bytes) => return Ok(bytes),
+                Err(FritzError::AuthFailed(msg)) => return Err(FritzError::AuthFailed(msg)),
+                Err(_) => {
+                    // Fall back to WebUI port (80/443) for older FRITZ!OS versions.
+                }
+            }
+        }
+
         let trimmed = path.trim();
         let base = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
             trimmed.to_string()

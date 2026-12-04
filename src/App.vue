@@ -1,5 +1,12 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
+import {
+  checkWebAuth,
+  clearWebToken,
+  getWebToken,
+  isTauriRuntime,
+  setWebToken,
+} from "./api/backend";
 import { useConnectionStore } from "./stores/connection";
 import { useFritzStore } from "./stores/fritz";
 import { useTelephonyStore } from "./stores/telephony";
@@ -14,13 +21,22 @@ import ConnectionView from "./views/ConnectionView.vue";
 
 type NavKey = "overview" | "internet" | "hosts" | "smarthome" | "telephony" | "system" | "connection";
 
+const isDesktop = isTauriRuntime();
 const activeView = ref<NavKey>("overview");
 const connection = useConnectionStore();
 const fritz = useFritzStore();
 const telephony = useTelephonyStore();
 const theme = useThemeStore();
 
-const navItems: { key: NavKey; label: string }[] = [
+// WebUI auth state
+const webBooting = ref(!isDesktop);
+const webAuthRequired = ref(false);
+const webAuthError = ref<string | null>(null);
+const webTokenInput = ref("");
+const webLoggingIn = ref(false);
+const hasWebToken = ref(!isDesktop && Boolean(getWebToken()));
+
+const allNavItems: { key: NavKey; label: string }[] = [
   { key: "overview", label: "Übersicht" },
   { key: "internet", label: "Internet" },
   { key: "hosts", label: "Heimnetz" },
@@ -30,30 +46,145 @@ const navItems: { key: NavKey; label: string }[] = [
   { key: "connection", label: "Verbindung" },
 ];
 
+const navItems = computed(() =>
+  isDesktop ? allNavItems : allNavItems.filter((item) => item.key !== "connection")
+);
+
 const themeOptions: { value: ThemePreference; label: string }[] = [
   { value: "system", label: "System" },
   { value: "light", label: "Hell" },
   { value: "dark", label: "Dunkel" },
 ];
 
-onMounted(async () => {
-  theme.init();
-  await connection.loadSettings();
-  if (!connection.hasStoredPassword) {
-    activeView.value = "connection";
-  } else {
+function onWebUnauthorized() {
+  if (!isDesktop) {
+    webAuthRequired.value = true;
+    webAuthError.value = "Sitzung abgelaufen oder API-Token ungültig.";
+  }
+}
+
+async function initWebSession() {
+  webBooting.value = true;
+  webAuthError.value = null;
+  const status = await checkWebAuth();
+  webBooting.value = false;
+  if (status.ok) {
+    webAuthRequired.value = false;
+    connection.host = status.fritzHost || "fritz.box";
+    connection.hasStoredPassword = true;
+    hasWebToken.value = Boolean(getWebToken());
     fritz.startLiveThroughput();
     telephony.startCallMonitorListeners();
+  } else if (status.authRequired) {
+    webAuthRequired.value = true;
+    webAuthError.value = status.error || null;
+  } else {
+    webAuthRequired.value = true;
+    webAuthError.value = status.error || "Server nicht erreichbar.";
+  }
+}
+
+async function submitWebLogin() {
+  webLoggingIn.value = true;
+  webAuthError.value = null;
+  setWebToken(webTokenInput.value);
+  const status = await checkWebAuth();
+  webLoggingIn.value = false;
+  if (status.ok) {
+    webTokenInput.value = "";
+    webAuthRequired.value = false;
+    connection.host = status.fritzHost || "fritz.box";
+    connection.hasStoredPassword = true;
+    hasWebToken.value = Boolean(getWebToken());
+    fritz.startLiveThroughput();
+    telephony.startCallMonitorListeners();
+  } else {
+    clearWebToken();
+    hasWebToken.value = false;
+    webAuthError.value = status.error || "API-Token ungültig.";
+  }
+}
+
+function logoutWeb() {
+  clearWebToken();
+  hasWebToken.value = false;
+  webAuthRequired.value = true;
+  webAuthError.value = null;
+}
+
+onMounted(async () => {
+  theme.init();
+  if (isDesktop) {
+    await connection.loadSettings();
+    if (!connection.hasStoredPassword) {
+      activeView.value = "connection";
+    } else {
+      fritz.startLiveThroughput();
+      telephony.startCallMonitorListeners();
+    }
+  } else {
+    window.addEventListener("fritz-web-unauthorized", onWebUnauthorized);
+    await initWebSession();
+  }
+});
+
+onUnmounted(() => {
+  if (!isDesktop) {
+    window.removeEventListener("fritz-web-unauthorized", onWebUnauthorized);
   }
 });
 
 function openConnection() {
-  activeView.value = "connection";
+  if (isDesktop) {
+    activeView.value = "connection";
+  } else {
+    initWebSession();
+  }
 }
 </script>
 
 <template>
-  <div class="app-shell">
+  <div v-if="!isDesktop && webBooting" class="web-login-shell">
+    <section class="panel web-login-card">
+      <h1>FritzBoxApp WebUI</h1>
+      <p class="empty-state" role="status">Verbindung zum Server wird geprüft...</p>
+    </section>
+  </div>
+
+  <div v-else-if="!isDesktop && webAuthRequired" class="web-login-shell">
+    <section class="panel web-login-card" aria-labelledby="web-login-heading">
+      <h1 id="web-login-heading">FritzBoxApp WebUI</h1>
+      <p class="field-hint" style="margin: 0 0 1rem">
+        Dieser Server ist mit einem API-Token geschützt. Bitte gib den konfigurierten
+        <code>API_TOKEN</code> ein.
+      </p>
+
+      <div v-if="webAuthError" class="notice error" role="alert">
+        {{ webAuthError }}
+      </div>
+
+      <form class="form-grid" @submit.prevent="submitWebLogin">
+        <div class="field">
+          <label for="web-api-token">API-Token</label>
+          <input
+            id="web-api-token"
+            v-model="webTokenInput"
+            type="password"
+            placeholder="API_TOKEN aus dem Server-Container"
+            autocomplete="current-password"
+            required
+          />
+        </div>
+        <div class="actions">
+          <button type="submit" class="primary" :disabled="webLoggingIn || !webTokenInput.trim()">
+            {{ webLoggingIn ? "Prüft..." : "Anmelden" }}
+          </button>
+        </div>
+      </form>
+    </section>
+  </div>
+
+  <div v-else class="app-shell">
     <aside class="sidebar" aria-label="Hauptnavigation">
       <div>
         <div class="brand">
@@ -115,6 +246,15 @@ function openConnection() {
             {{ opt.label }}
           </button>
         </div>
+        <button
+          v-if="!isDesktop && hasWebToken"
+          type="button"
+          class="small"
+          style="width: 100%; margin-top: 0.6rem"
+          @click="logoutWeb"
+        >
+          Abmelden
+        </button>
       </div>
     </aside>
 
@@ -125,7 +265,7 @@ function openConnection() {
       <SmartHomeView v-else-if="activeView === 'smarthome'" @open-connection="openConnection" />
       <TelephonyView v-else-if="activeView === 'telephony'" @open-connection="openConnection" />
       <SystemView v-else-if="activeView === 'system'" @open-connection="openConnection" />
-      <ConnectionView v-else />
+      <ConnectionView v-else-if="isDesktop" />
     </main>
   </div>
 </template>

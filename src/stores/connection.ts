@@ -1,5 +1,6 @@
 import { defineStore } from "pinia";
 import { invoke } from "@tauri-apps/api/core";
+import { isTauriRuntime } from "../api/backend";
 
 export interface LoadedSettings {
   host: string;
@@ -10,6 +11,10 @@ export interface LoadedSettings {
   desktopNotifications: boolean;
   collectorUrl: string;
   collectorToken: string;
+  serverProxyLive: boolean;
+  dialerMode: "uri" | "executable";
+  dialerScheme: "tel" | "sip" | "callto";
+  dialerExePath: string;
   hasStoredPassword: boolean;
 }
 
@@ -55,6 +60,10 @@ export const useConnectionStore = defineStore("connection", {
     desktopNotifications: true,
     collectorUrl: "",
     collectorToken: "",
+    serverProxyLive: true,
+    dialerMode: "uri" as "uri" | "executable",
+    dialerScheme: "tel" as "tel" | "sip" | "callto",
+    dialerExePath: "",
     collectorTesting: false,
     collectorTestResult: null as { ok: boolean; message: string } | null,
     autostartEnabled: false,
@@ -71,6 +80,9 @@ export const useConnectionStore = defineStore("connection", {
 
   actions: {
     async loadSettings() {
+      if (!isTauriRuntime()) {
+        return;
+      }
       this.loadingSettings = true;
       this.errorMessage = null;
       try {
@@ -83,6 +95,13 @@ export const useConnectionStore = defineStore("connection", {
         this.desktopNotifications = loaded.desktopNotifications;
         this.collectorUrl = loaded.collectorUrl || "";
         this.collectorToken = loaded.collectorToken || "";
+        this.serverProxyLive = loaded.serverProxyLive ?? true;
+        this.dialerMode = loaded.dialerMode === "executable" ? "executable" : "uri";
+        this.dialerScheme =
+          loaded.dialerScheme === "sip" || loaded.dialerScheme === "callto"
+            ? loaded.dialerScheme
+            : "tel";
+        this.dialerExePath = loaded.dialerExePath || "";
         this.hasStoredPassword = loaded.hasStoredPassword;
         try {
           this.autostartEnabled = await invoke<boolean>("get_autostart_enabled");
@@ -112,6 +131,10 @@ export const useConnectionStore = defineStore("connection", {
             desktopNotifications: this.desktopNotifications,
             collectorUrl: this.collectorUrl,
             collectorToken: this.collectorToken,
+            serverProxyLive: this.serverProxyLive,
+            dialerMode: this.dialerMode,
+            dialerScheme: this.dialerScheme,
+            dialerExePath: this.dialerExePath,
           },
         });
         this.host = saved.host;
@@ -122,6 +145,13 @@ export const useConnectionStore = defineStore("connection", {
         this.desktopNotifications = saved.desktopNotifications;
         this.collectorUrl = saved.collectorUrl || "";
         this.collectorToken = saved.collectorToken || "";
+        this.serverProxyLive = saved.serverProxyLive ?? true;
+        this.dialerMode = saved.dialerMode === "executable" ? "executable" : "uri";
+        this.dialerScheme =
+          saved.dialerScheme === "sip" || saved.dialerScheme === "callto"
+            ? saved.dialerScheme
+            : "tel";
+        this.dialerExePath = saved.dialerExePath || "";
         this.hasStoredPassword = saved.hasStoredPassword;
         this.password = "";
         this.saveMessage = "Verbindungsdaten gespeichert (Passwort im Windows-Tresor).";

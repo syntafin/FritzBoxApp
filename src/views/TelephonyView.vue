@@ -1,6 +1,23 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch, type ComponentPublicInstance } from "vue";
 import { useTelephonyStore, type TamMessage } from "../stores/telephony";
+
+const TAM_VOLUME_KEY = "fritzbox_tam_volume";
+
+function loadSavedVolume(): number {
+  try {
+    const raw = localStorage.getItem(TAM_VOLUME_KEY);
+    if (raw !== null) {
+      const parsed = Number(raw);
+      if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 100) {
+        return Math.round(parsed);
+      }
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return 35;
+}
 
 const emit = defineEmits<{
   (e: "open-connection"): void;
@@ -14,9 +31,56 @@ const activeTab = ref<SubTab>("calls");
 const callFilter = ref<"all" | "incoming" | "missed" | "outgoing">("all");
 const callSearch = ref("");
 const contactSearch = ref("");
+const quickDialNumber = ref("");
 const confirmDeleteKey = ref<string | null>(null);
 const confirmDeleteAllTam = ref(false);
 const confirmBlockNumber = ref<string | null>(null);
+const tamVolume = ref<number>(loadSavedVolume());
+let activeAudioEl: HTMLAudioElement | null = null;
+
+watch(tamVolume, (val) => {
+  const clamped = Math.max(0, Math.min(100, Math.round(val)));
+  try {
+    localStorage.setItem(TAM_VOLUME_KEY, String(clamped));
+  } catch {
+    // Ignore storage errors
+  }
+  if (activeAudioEl) {
+    activeAudioEl.volume = clamped / 100;
+  }
+});
+
+function bindTamAudio(el: Element | ComponentPublicInstance | null) {
+  const audio = el instanceof HTMLAudioElement ? el : null;
+  activeAudioEl = audio;
+  if (audio) {
+    // Set safe volume BEFORE starting playback to avoid 100% spikes on headphones.
+    audio.volume = tamVolume.value / 100;
+    audio.play().catch(() => {
+      // Browser autoplay policy may block play until user clicks play manually
+    });
+  }
+}
+
+function onAudioVolumeChange(event: Event) {
+  const audio = event.target as HTMLAudioElement | null;
+  if (!audio) return;
+  const pct = Math.round(audio.volume * 100);
+  if (pct !== tamVolume.value) {
+    tamVolume.value = pct;
+  }
+}
+
+function callRemoteNumber(call: { callType: string; caller: string; called: string }): string {
+  return call.callType === "outgoing" || call.callType === "active_outgoing"
+    ? call.called
+    : call.caller;
+}
+
+function submitQuickDial() {
+  if (!quickDialNumber.value.trim()) return;
+  tel.dialNumber(quickDialNumber.value);
+}
 
 onMounted(() => {
   tel.startCallMonitorListeners();
@@ -180,6 +244,27 @@ function refreshCurrentTab() {
       <strong>Hinweis zu laufenden Anrufen:</strong> {{ tel.callmonitorStatus.lastError }}
     </div>
 
+    <div
+      v-if="tel.dialStatus"
+      class="notice"
+      :class="tel.dialStatus.ok ? 'ok' : 'error'"
+      role="status"
+    >
+      {{ tel.dialStatus.message }}
+    </div>
+
+    <form class="toolbar" @submit.prevent="submitQuickDial">
+      <input
+        v-model="quickDialNumber"
+        type="search"
+        aria-label="Schnellwahl-Rufnummer"
+        placeholder="Schnellwahl über SIP-Client (z. B. 030123456)..."
+      />
+      <button type="submit" class="primary" :disabled="!quickDialNumber.trim()">
+        Anrufen
+      </button>
+    </form>
+
     <!-- Sub-Navigation Tabs -->
     <div class="segment-group" role="tablist" aria-label="Telefonie-Bereiche" style="margin-bottom: 1.25rem">
       <button
@@ -330,44 +415,55 @@ function refreshCurrentTab() {
               <td class="tabular">{{ call.duration || "0:00" }}</td>
               <td>{{ call.device || "Nicht gemeldet" }}</td>
               <td>
-                <template
-                  v-if="
-                    (call.callType === 'incoming' ||
-                      call.callType === 'missed' ||
-                      call.callType === 'rejected') &&
-                    call.caller
-                  "
-                >
-                  <div v-if="confirmBlockNumber === call.caller" class="actions">
+                <div class="actions">
+                  <button
+                    v-if="callRemoteNumber(call)"
+                    type="button"
+                    class="small primary"
+                    @click="tel.dialNumber(callRemoteNumber(call))"
+                  >
+                    Anrufen
+                  </button>
+
+                  <template
+                    v-if="
+                      (call.callType === 'incoming' ||
+                        call.callType === 'missed' ||
+                        call.callType === 'rejected') &&
+                      call.caller
+                    "
+                  >
+                    <template v-if="confirmBlockNumber === call.caller">
+                      <button
+                        type="button"
+                        class="small primary"
+                        :disabled="tel.blockingNumber === call.caller"
+                        @click="
+                          confirmBlockNumber = null;
+                          tel.blockPhoneNumber(call.caller, call.name);
+                        "
+                      >
+                        Wirklich sperren
+                      </button>
+                      <button
+                        type="button"
+                        class="small"
+                        @click="confirmBlockNumber = null"
+                      >
+                        Abbrechen
+                      </button>
+                    </template>
                     <button
-                      type="button"
-                      class="small primary"
-                      :disabled="tel.blockingNumber === call.caller"
-                      @click="
-                        confirmBlockNumber = null;
-                        tel.blockPhoneNumber(call.caller, call.name);
-                      "
-                    >
-                      Wirklich sperren
-                    </button>
-                    <button
+                      v-else
                       type="button"
                       class="small"
-                      @click="confirmBlockNumber = null"
+                      :disabled="tel.blockingNumber === call.caller"
+                      @click="confirmBlockNumber = call.caller"
                     >
-                      Abbrechen
+                      Sperren
                     </button>
-                  </div>
-                  <button
-                    v-else
-                    type="button"
-                    class="small"
-                    :disabled="tel.blockingNumber === call.caller"
-                    @click="confirmBlockNumber = call.caller"
-                  >
-                    Sperren
-                  </button>
-                </template>
+                  </template>
+                </div>
               </td>
             </tr>
           </tbody>
@@ -381,7 +477,7 @@ function refreshCurrentTab() {
         {{ tel.tamError }}
       </div>
 
-      <div v-if="tel.tamMessages.length > 0" class="toolbar">
+      <div v-if="tel.tamMessages.length > 0" class="toolbar" style="justify-content: space-between">
         <div class="actions">
           <button
             v-if="tel.unreadTamCount > 0"
@@ -424,6 +520,19 @@ function refreshCurrentTab() {
             Alle löschen
           </button>
         </div>
+
+        <label class="volume-control" for="tam-volume">
+          <span>Lautstärke</span>
+          <input
+            id="tam-volume"
+            v-model.number="tamVolume"
+            type="range"
+            min="0"
+            max="100"
+            step="5"
+          />
+          <span class="tabular volume-value">{{ tamVolume }} %</span>
+        </label>
       </div>
 
       <p v-if="tel.tamLoading && tel.tamMessages.length === 0" class="empty-state" role="status">
@@ -469,6 +578,15 @@ function refreshCurrentTab() {
             </button>
 
             <button
+              v-if="msg.caller"
+              type="button"
+              class="small"
+              @click="tel.dialNumber(msg.caller)"
+            >
+              Zurückrufen
+            </button>
+
+            <button
               type="button"
               class="small"
               :disabled="tel.tamActionKey === msgKey(msg)"
@@ -509,7 +627,13 @@ function refreshCurrentTab() {
             v-if="tel.playingKey === msgKey(msg) && tel.playingAudioUrl"
             style="margin-top: 0.75rem"
           >
-            <audio :src="tel.playingAudioUrl" controls autoplay style="width: 100%"></audio>
+            <audio
+              :ref="bindTamAudio"
+              :src="tel.playingAudioUrl"
+              controls
+              style="width: 100%"
+              @volumechange="onAudioVolumeChange"
+            ></audio>
           </div>
         </article>
       </div>
@@ -551,9 +675,23 @@ function refreshCurrentTab() {
             <tr v-for="(contact, idx) in filteredContacts" :key="`${contact.name}-${idx}`">
               <td><strong>{{ contact.name }}</strong></td>
               <td class="tabular">
-                <div v-for="(num, nIdx) in contact.numbers" :key="nIdx">
-                  {{ num.number }}
-                  <span class="field-hint">({{ numberTypeLabel(num.numberType) }})</span>
+                <div
+                  v-for="(num, nIdx) in contact.numbers"
+                  :key="nIdx"
+                  class="actions"
+                  style="align-items: center; margin-bottom: 0.25rem"
+                >
+                  <span>
+                    {{ num.number }}
+                    <span class="field-hint">({{ numberTypeLabel(num.numberType) }})</span>
+                  </span>
+                  <button
+                    type="button"
+                    class="small"
+                    @click="tel.dialNumber(num.number)"
+                  >
+                    Anrufen
+                  </button>
                 </div>
               </td>
               <td>{{ contact.phonebookName }}</td>
