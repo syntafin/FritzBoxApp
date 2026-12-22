@@ -20,11 +20,11 @@ const copiedField = ref<string | null>(null);
 const confirmReconnect = ref(false);
 
 const rangeOptions: { value: HistoryRange; label: string }[] = [
-  { value: "day", label: "Tag" },
-  { value: "week", label: "Woche" },
-  { value: "month", label: "Monat" },
-  { value: "threeMonths", label: "3 Monate" },
-  { value: "year", label: "Jahr" },
+  { value: "day", label: "Day" },
+  { value: "week", label: "Week" },
+  { value: "month", label: "Month" },
+  { value: "threeMonths", label: "3 months" },
+  { value: "year", label: "Year" },
 ];
 
 onMounted(() => {
@@ -65,16 +65,16 @@ function selectVolumeRange(range: HistoryRange) {
 function formatAxisTime(tsSec: number, range: HistoryRange): string {
   const date = new Date(tsSec * 1000);
   if (range === "day") {
-    return date.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+    return date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
   }
   if (range === "week") {
-    return date.toLocaleDateString("de-DE", {
+    return date.toLocaleDateString("en-GB", {
       weekday: "short",
       hour: "2-digit",
       minute: "2-digit",
     });
   }
-  return date.toLocaleDateString("de-DE", {
+  return date.toLocaleDateString("en-GB", {
     day: "2-digit",
     month: "2-digit",
     year: range === "year" ? "2-digit" : undefined,
@@ -82,7 +82,7 @@ function formatAxisTime(tsSec: number, range: HistoryRange): string {
 }
 
 function formatFullTimestamp(tsSec: number): string {
-  return new Date(tsSec * 1000).toLocaleString("de-DE", {
+  return new Date(tsSec * 1000).toLocaleString("en-GB", {
     day: "2-digit",
     month: "2-digit",
     year: "numeric",
@@ -270,8 +270,8 @@ const inspectedVolumePoint = computed(() => {
   <div>
     <header class="view-header">
       <div>
-        <h1>Internet & Datendurchsatz</h1>
-        <p>Verbindungsstatus, Live-Auslastung und lokal gespeicherte Verlaufsstatistiken.</p>
+        <h1>Internet & throughput</h1>
+        <p>Connection status, live usage, and locally stored history.</p>
       </div>
       <div class="actions">
         <template v-if="confirmReconnect">
@@ -284,9 +284,9 @@ const inspectedVolumePoint = computed(() => {
               fritz.reconnectInternet();
             "
           >
-            {{ fritz.reconnectBusy ? "Trennt..." : "Jetzt neu verbinden" }}
+            {{ fritz.reconnectBusy ? "Reconnecting..." : "Reconnect now" }}
           </button>
-          <button type="button" @click="confirmReconnect = false">Abbrechen</button>
+          <button type="button" @click="confirmReconnect = false">Cancel</button>
         </template>
         <button
           v-else
@@ -294,10 +294,10 @@ const inspectedVolumePoint = computed(() => {
           :disabled="fritz.reconnectBusy"
           @click="confirmReconnect = true"
         >
-          Neue IP (Reconnect)
+          Request new IP (reconnect)
         </button>
         <button type="button" :disabled="fritz.internetLoading" @click="fritz.fetchInternet">
-          {{ fritz.internetLoading ? "Aktualisiert..." : "Status aktualisieren" }}
+          {{ fritz.internetLoading ? "Refreshing..." : "Refresh status" }}
         </button>
       </div>
     </header>
@@ -312,16 +312,16 @@ const inspectedVolumePoint = computed(() => {
     </div>
 
     <div v-if="fritz.internetError" class="notice error" role="alert">
-      <div>Internetstatus konnte nicht abgerufen werden: {{ fritz.internetError }}</div>
+      <div>Could not retrieve internet status: {{ fritz.internetError }}</div>
       <div class="notice-actions">
         <button type="button" class="small" @click="emit('open-connection')">
-          Verbindung prüfen
+          Check connection
         </button>
       </div>
     </div>
 
     <p v-if="fritz.internetLoading && !fritz.internet" class="empty-state" role="status">
-      Verbindungsstatus wird von der FRITZ!Box geladen...
+      Loading connection status from FRITZ!Box...
     </p>
 
     <template v-if="fritz.internet">
@@ -334,25 +334,25 @@ const inspectedVolumePoint = computed(() => {
             </span>
           </div>
           <div class="metric-sub tabular">
-            {{ fritz.internet.accessType || fritz.internet.connectionType }} · Laufzeit:
+            {{ fritz.internet.accessType || fritz.internet.connectionType }} · Uptime:
             {{ formatUptime(fritz.internet.uptimeSeconds) }}
           </div>
         </div>
 
         <div class="metric-box">
           <div class="metric-label-row">
-            <span class="metric-label">Externe IPv4</span>
+            <span class="metric-label">External IPv4</span>
             <button
               v-if="fritz.internet.externalIp"
               type="button"
               class="copy-btn"
               @click="copyValue('ipv4', fritz.internet.externalIp)"
             >
-              {{ copiedField === "ipv4" ? "Kopiert" : "Kopieren" }}
+              {{ copiedField === "ipv4" ? "Copied" : "Copy" }}
             </button>
           </div>
           <div class="metric-value tabular">
-            {{ fritz.internet.externalIp || "Nicht zugewiesen" }}
+            {{ fritz.internet.externalIp || "Not assigned" }}
           </div>
           <div class="metric-sub">
             {{ fritz.internet.connectionType }}
@@ -361,33 +361,33 @@ const inspectedVolumePoint = computed(() => {
 
         <div class="metric-box">
           <div class="metric-label-row">
-            <span class="metric-label">Externe IPv6</span>
+            <span class="metric-label">External IPv6</span>
             <button
               v-if="fritz.internet.externalIpv6"
               type="button"
               class="copy-btn"
               @click="copyValue('ipv6', fritz.internet.externalIpv6)"
             >
-              {{ copiedField === "ipv6" ? "Kopiert" : "Kopieren" }}
+              {{ copiedField === "ipv6" ? "Copied" : "Copy" }}
             </button>
           </div>
-          <div class="metric-value ip-value tabular">
-            {{ fritz.internet.externalIpv6 || "Nicht zugewiesen" }}
+          <div class="metric-value metric-value-mono tabular">
+            {{ fritz.internet.externalIpv6 || "Not assigned" }}
           </div>
           <div v-if="fritz.internet.ipv6Prefix" class="metric-sub metric-sub-row tabular">
-            <span>Präfix: {{ fritz.internet.ipv6Prefix }}</span>
+            <span>Prefix: {{ fritz.internet.ipv6Prefix }}</span>
             <button
               type="button"
               class="copy-btn"
               @click="copyValue('prefix', fritz.internet.ipv6Prefix)"
             >
-              {{ copiedField === "prefix" ? "Kopiert" : "Kopieren" }}
+              {{ copiedField === "prefix" ? "Copied" : "Copy" }}
             </button>
           </div>
         </div>
 
         <div class="metric-box">
-          <div class="metric-label">Leitungskapazität</div>
+          <div class="metric-label">Line capacity</div>
           <div class="metric-value tabular">
             {{ formatBitRate(fritz.internet.maxDownstreamBps) }}
           </div>
@@ -400,20 +400,20 @@ const inspectedVolumePoint = computed(() => {
 
     <section class="panel" aria-labelledby="throughput-heading">
       <div class="panel-header">
-        <h2 id="throughput-heading">Aktueller Datendurchsatz (letzte 2 Minuten)</h2>
+        <h2 id="throughput-heading">Current throughput (last 2 minutes)</h2>
         <span v-if="fritz.latestThroughput" class="status-tag neutral tabular">
           Skala max. {{ liveChart.maxLabel }}
         </span>
       </div>
 
       <div v-if="fritz.throughputError && !fritz.latestThroughput" class="notice error" role="alert">
-        Live-Durchsatz konnte nicht geladen werden: {{ fritz.throughputError }}
+        Could not load live throughput: {{ fritz.throughputError }}
       </div>
 
       <template v-else-if="fritz.latestThroughput">
         <div class="metrics-row">
           <div class="metric-box">
-            <div class="metric-label">Download aktuell</div>
+            <div class="metric-label">Download rate</div>
             <div class="metric-value tabular">
               {{ formatByteRateAsMbit(fritz.latestThroughput.downstreamBytesPerSec) }}
             </div>
@@ -423,7 +423,7 @@ const inspectedVolumePoint = computed(() => {
           </div>
 
           <div class="metric-box">
-            <div class="metric-label">Upload aktuell</div>
+            <div class="metric-label">Upload rate</div>
             <div class="metric-value tabular">
               {{ formatByteRateAsMbit(fritz.latestThroughput.upstreamBytesPerSec) }}
             </div>
@@ -433,12 +433,12 @@ const inspectedVolumePoint = computed(() => {
           </div>
 
           <div class="metric-box">
-            <div class="metric-label">Gesamtvolumen (seit Einwahl)</div>
+            <div class="metric-label">Total usage (since connection)</div>
             <div class="metric-value tabular">
               {{ formatTotalBytes(fritz.latestThroughput.totalBytesReceived) }}
             </div>
             <div class="metric-sub tabular">
-              Gesendet: {{ formatTotalBytes(fritz.latestThroughput.totalBytesSent) }}
+              Sent: {{ formatTotalBytes(fritz.latestThroughput.totalBytesSent) }}
             </div>
           </div>
         </div>
@@ -460,7 +460,7 @@ const inspectedVolumePoint = computed(() => {
           viewBox="0 0 600 150"
           preserveAspectRatio="none"
           role="img"
-          aria-label="Live-Verlauf von Download- und Upload-Durchsatz"
+          aria-label="Live download and upload throughput history"
         >
           <polyline
             fill="none"
@@ -477,19 +477,19 @@ const inspectedVolumePoint = computed(() => {
         </svg>
 
         <p v-else class="empty-state" role="status">
-          Erster Messwert erfasst. Verlauf erscheint nach dem nächsten Messintervall...
+          First measurement recorded. History will appear after the next interval...
         </p>
       </template>
 
       <p v-else class="empty-state" role="status">
-        Warte auf ersten Durchsatz-Messwert von der FRITZ!Box...
+        Waiting for the first throughput measurement from the FRITZ!Box...
       </p>
     </section>
 
     <section class="panel" aria-labelledby="history-heading">
       <div class="panel-header">
-        <h2 id="history-heading">Durchsatz-Statistik</h2>
-        <div class="segment-group" role="group" aria-label="Zeitraum wählen">
+        <h2 id="history-heading">Throughput history</h2>
+        <div class="segment-group" role="group" aria-label="Choose time range">
           <button
             v-for="opt in rangeOptions"
             :key="opt.value"
@@ -509,15 +509,15 @@ const inspectedVolumePoint = computed(() => {
       </div>
 
       <p v-else-if="fritz.historyLoading && !fritz.historyData" class="empty-state" role="status">
-        Statistik wird aus der lokalen Datenbank geladen...
+        Loading statistics from the local database...
       </p>
 
       <p
         v-else-if="!fritz.historyData || fritz.historyData.points.length === 0"
         class="empty-state"
       >
-        Noch keine gespeicherten Messwerte für diesen Zeitraum. Die App protokolliert den Durchsatz
-        automatisch im Hintergrund (auch im System-Tray).
+        No saved measurements for this period yet. The app records throughput
+        automatically in the background, including in the system tray.
       </p>
 
       <template v-else>
@@ -543,9 +543,9 @@ const inspectedVolumePoint = computed(() => {
           </div>
 
           <div class="metric-box">
-            <div class="metric-label">Erfasste Messpunkte</div>
+            <div class="metric-label">Recorded data points</div>
             <div class="metric-value tabular">
-              {{ fritz.historyData.totalSamples.toLocaleString("de-DE") }}
+              {{ fritz.historyData.totalSamples.toLocaleString("en-GB") }}
             </div>
             <div class="metric-sub tabular">
               {{ fritz.historyData.points.length }} Zeitabschnitte
@@ -565,7 +565,7 @@ const inspectedVolumePoint = computed(() => {
             </span>
           </div>
           <span class="field-hint tabular">
-            Skala: 0 bis {{ historyChart.maxLabel }} (Mitte: {{ historyChart.midLabel }})
+            Scale: 0 to {{ historyChart.maxLabel }} (midpoint: {{ historyChart.midLabel }})
           </span>
         </div>
 
@@ -574,7 +574,7 @@ const inspectedVolumePoint = computed(() => {
           viewBox="0 0 640 180"
           preserveAspectRatio="none"
           role="img"
-          aria-label="Historischer Durchsatz-Verlauf"
+          aria-label="Throughput history"
           @mouseleave="selectedIndex = null"
         >
           <line x1="0" y1="90" x2="640" y2="90" stroke="var(--border)" stroke-dasharray="4 4" />
@@ -626,8 +626,8 @@ const inspectedVolumePoint = computed(() => {
 
     <section class="panel" aria-labelledby="volume-heading">
       <div class="panel-header">
-        <h2 id="volume-heading">Datenvolumen-Statistik</h2>
-        <div class="segment-group" role="group" aria-label="Volumen-Zeitraum wählen">
+        <h2 id="volume-heading">Data usage statistics</h2>
+        <div class="segment-group" role="group" aria-label="Choose usage period">
           <button
             v-for="opt in rangeOptions"
             :key="opt.value"
@@ -647,33 +647,33 @@ const inspectedVolumePoint = computed(() => {
       </div>
 
       <p v-else-if="fritz.volumeLoading && !fritz.volumeData" class="empty-state" role="status">
-        Volumen-Statistik wird geladen...
+        Loading usage statistics...
       </p>
 
       <p
         v-else-if="!fritz.volumeData || fritz.volumeData.points.length === 0"
         class="empty-state"
       >
-        Noch keine Volumen-Deltas für diesen Zeitraum erfasst. Sobald die App läuft, wird das
-        übertragene Datenvolumen aus den 64-Bit-Zählern der FRITZ!Box stündlich protokolliert.
+        No usage changes have been recorded for this period. Once the app is running, data volume
+        from the FRITZ!Box 64-bit counters is recorded hourly.
       </p>
 
       <template v-else>
         <div class="metrics-row">
           <div class="metric-box">
-            <div class="metric-label">Download (Zeitraum)</div>
+            <div class="metric-label">Download (period)</div>
             <div class="metric-value tabular">
               {{ formatTotalBytes(fritz.volumeData.totalDownBytes) }}
             </div>
           </div>
           <div class="metric-box">
-            <div class="metric-label">Upload (Zeitraum)</div>
+            <div class="metric-label">Upload (period)</div>
             <div class="metric-value tabular">
               {{ formatTotalBytes(fritz.volumeData.totalUpBytes) }}
             </div>
           </div>
           <div class="metric-box">
-            <div class="metric-label">Gesamt (Zeitraum)</div>
+            <div class="metric-label">Total (period)</div>
             <div class="metric-value tabular">
               {{ formatTotalBytes(fritz.volumeData.totalDownBytes + fritz.volumeData.totalUpBytes) }}
             </div>
@@ -692,7 +692,7 @@ const inspectedVolumePoint = computed(() => {
             </span>
           </div>
           <span class="field-hint tabular">
-            Skala: 0 bis {{ volumeChart.maxLabel }} (Mitte: {{ volumeChart.midLabel }})
+            Scale: 0 to {{ volumeChart.maxLabel }} (midpoint: {{ volumeChart.midLabel }})
           </span>
         </div>
 
@@ -701,7 +701,7 @@ const inspectedVolumePoint = computed(() => {
           viewBox="0 0 640 180"
           preserveAspectRatio="none"
           role="img"
-          aria-label="Historisches Datenvolumen pro Zeitabschnitt"
+          aria-label="Historical data usage by period"
           @mouseleave="selectedVolumeIndex = null"
         >
           <line x1="0" y1="90" x2="640" y2="90" stroke="var(--border)" stroke-dasharray="4 4" />
@@ -741,7 +741,7 @@ const inspectedVolumePoint = computed(() => {
           <strong>{{ formatFullTimestamp(inspectedVolumePoint.timestampSec) }}</strong>
           <span>Download: {{ formatTotalBytes(inspectedVolumePoint.downBytes) }}</span>
           <span>Upload: {{ formatTotalBytes(inspectedVolumePoint.upBytes) }}</span>
-          <span>Gesamt: {{ formatTotalBytes(inspectedVolumePoint.downBytes + inspectedVolumePoint.upBytes) }}</span>
+          <span>Total: {{ formatTotalBytes(inspectedVolumePoint.downBytes + inspectedVolumePoint.upBytes) }}</span>
         </p>
       </template>
     </section>
@@ -756,7 +756,7 @@ const inspectedVolumePoint = computed(() => {
 
       <div class="metrics-row" style="margin-bottom: 0">
         <div class="metric-box">
-          <div class="metric-label">Aktuelle Sync-Rate</div>
+          <div class="metric-label">Current sync rate</div>
           <div class="metric-value tabular">
             {{ formatBitRate(fritz.dslInfo.downstreamCurrKbps * 1000) }}
           </div>
@@ -766,11 +766,11 @@ const inspectedVolumePoint = computed(() => {
         </div>
 
         <div class="metric-box">
-          <div class="metric-label">Störabstandsmarge (SNR)</div>
+          <div class="metric-label">Signal-to-noise margin (SNR)</div>
           <div class="metric-value tabular">
             {{
               fritz.dslInfo.downstreamSnrDb !== null
-                ? `${fritz.dslInfo.downstreamSnrDb.toFixed(1).replace(".", ",")} dB`
+                ? `${fritz.dslInfo.downstreamSnrDb.toFixed(1)} dB`
                 : "–"
             }}
           </div>
@@ -778,18 +778,18 @@ const inspectedVolumePoint = computed(() => {
             Upload:
             {{
               fritz.dslInfo.upstreamSnrDb !== null
-                ? `${fritz.dslInfo.upstreamSnrDb.toFixed(1).replace(".", ",")} dB`
+                ? `${fritz.dslInfo.upstreamSnrDb.toFixed(1)} dB`
                 : "–"
             }}
           </div>
         </div>
 
         <div class="metric-box">
-          <div class="metric-label">Leitungsdämpfung</div>
+          <div class="metric-label">Line attenuation</div>
           <div class="metric-value tabular">
             {{
               fritz.dslInfo.downstreamAttenuationDb !== null
-                ? `${fritz.dslInfo.downstreamAttenuationDb.toFixed(1).replace(".", ",")} dB`
+                ? `${fritz.dslInfo.downstreamAttenuationDb.toFixed(1)} dB`
                 : "–"
             }}
           </div>
@@ -797,19 +797,19 @@ const inspectedVolumePoint = computed(() => {
             Upload:
             {{
               fritz.dslInfo.upstreamAttenuationDb !== null
-                ? `${fritz.dslInfo.upstreamAttenuationDb.toFixed(1).replace(".", ",")} dB`
+                ? `${fritz.dslInfo.upstreamAttenuationDb.toFixed(1)} dB`
                 : "–"
             }}
           </div>
         </div>
 
         <div class="metric-box">
-          <div class="metric-label">Leitungsfehler (gesamt)</div>
+          <div class="metric-label">Total line errors</div>
           <div class="metric-value tabular">
-            {{ (fritz.dslInfo.crcErrors ?? 0).toLocaleString("de-DE") }} CRC
+            {{ (fritz.dslInfo.crcErrors ?? 0).toLocaleString("en-GB") }} CRC
           </div>
           <div class="metric-sub tabular">
-            FEC: {{ (fritz.dslInfo.fecErrors ?? 0).toLocaleString("de-DE") }}
+            FEC: {{ (fritz.dslInfo.fecErrors ?? 0).toLocaleString("en-GB") }}
           </div>
         </div>
       </div>

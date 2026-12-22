@@ -168,7 +168,7 @@ pub fn restart_elevated() -> Result<(), String> {
     }
     #[cfg(not(target_os = "windows"))]
     {
-        Err("Administrator-Neustart wird nur unter Windows unterstützt.".into())
+        Err("Administrator restart is only supported on Windows.".into())
     }
 }
 
@@ -242,7 +242,9 @@ impl MonitorPoller {
                 supported: false,
                 is_elevated: false,
                 etw_active: false,
-                etw_error: Some("Anwendungs-Tracking wird aktuell nur unter Windows unterstützt.".into()),
+                etw_error: Some(
+                    "Application tracking is currently supported on Windows only.".into(),
+                ),
                 total_down_bytes_per_sec: 0,
                 total_up_bytes_per_sec: 0,
                 live_apps: Vec::new(),
@@ -323,7 +325,13 @@ impl MonitorPoller {
             let mut total_up_bps = 0u64;
 
             for (exe_key, agg) in by_exe {
-                let fp = self.resolve_fingerprint(&exe_key, &agg.exe_path, now, store, &mut change_events);
+                let fp = self.resolve_fingerprint(
+                    &exe_key,
+                    &agg.exe_path,
+                    now,
+                    store,
+                    &mut change_events,
+                );
 
                 if agg.down_bytes > 0 || agg.up_bytes > 0 {
                     traffic_batch.push((exe_key.clone(), agg.down_bytes, agg.up_bytes));
@@ -415,7 +423,8 @@ impl MonitorPoller {
             };
             if !self.meta_cache.contains_key(exe_key) {
                 let _ = store.upsert_app_fingerprint(now, &sys_fp);
-                self.meta_cache.insert(exe_key.to_string(), (0, 0, sys_fp.clone()));
+                self.meta_cache
+                    .insert(exe_key.to_string(), (0, 0, sys_fp.clone()));
             }
             return Some(sys_fp);
         }
@@ -545,7 +554,10 @@ mod win_impl {
     }
 
     fn to_wide_null(s: &str) -> Vec<u16> {
-        OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
+        OsStr::new(s)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
     }
 
     fn guid_eq(a: &GUID, b: &GUID) -> bool {
@@ -574,7 +586,7 @@ mod win_impl {
 
     pub fn restart_as_admin() -> Result<(), String> {
         let exe = std::env::current_exe()
-            .map_err(|e| format!("Eigener Programmpfad konnte nicht ermittelt werden: {e}"))?;
+            .map_err(|e| format!("Could not determine the current executable path: {e}"))?;
         let exe_str = exe.to_string_lossy();
         let verb = to_wide_null("runas");
         let file = to_wide_null(&exe_str);
@@ -589,9 +601,7 @@ mod win_impl {
             ) as isize
         };
         if rc <= 32 {
-            return Err(
-                "Administrator-Start wurde abgebrochen oder blockiert (UAC).".into(),
-            );
+            return Err("Administrator launch was cancelled or blocked (UAC).".into());
         }
         Ok(())
     }
@@ -810,10 +820,8 @@ mod win_impl {
                         && !val_ptr.is_null()
                         && val_len > 0
                     {
-                        let slice = std::slice::from_raw_parts(
-                            val_ptr as *const u16,
-                            val_len as usize,
-                        );
+                        let slice =
+                            std::slice::from_raw_parts(val_ptr as *const u16, val_len as usize);
                         let end = slice.iter().position(|&c| c == 0).unwrap_or(slice.len());
                         let s = String::from_utf16_lossy(&slice[..end]).trim().to_string();
                         if !s.is_empty() {
@@ -1033,7 +1041,8 @@ mod win_impl {
             return;
         }
 
-        let data = std::slice::from_raw_parts(rec.UserData as *const u8, rec.UserDataLength as usize);
+        let data =
+            std::slice::from_raw_parts(rec.UserData as *const u8, rec.UserDataLength as usize);
         let pid = u32::from_le_bytes([data[0], data[1], data[2], data[3]]);
         let size = u32::from_le_bytes([data[4], data[5], data[6], data[7]]) as u64;
         if size == 0 {
@@ -1067,10 +1076,10 @@ mod win_impl {
 
         if start_rc != ERROR_SUCCESS && start_rc != ERROR_ALREADY_EXISTS {
             let msg = if start_rc == ERROR_ACCESS_DENIED {
-                "Für die genaue Byte-Messung pro Anwendung (Windows ETW Kernel-Netzwerk) sind Administratorrechte erforderlich."
+                "Administrator privileges are required for per-app byte measurements (Windows ETW kernel networking)."
                     .to_string()
             } else {
-                format!("ETW-Netzwerk-Sitzung konnte nicht gestartet werden (Win32-Code {start_rc}).")
+                format!("Could not start ETW network session (Win32 code {start_rc}).")
             };
             state.etw_active.store(false, Ordering::Relaxed);
             if let Ok(mut guard) = state.etw_error.lock() {
@@ -1089,7 +1098,7 @@ mod win_impl {
         if trace_handle.Value == INVALID_HANDLE_VALUE as u64 || trace_handle.Value == u64::MAX {
             state.etw_active.store(false, Ordering::Relaxed);
             if let Ok(mut guard) = state.etw_error.lock() {
-                *guard = Some("ETW-Trace-Stream konnte nicht geöffnet werden.".into());
+                *guard = Some("Could not open ETW trace stream.".into());
             }
             stop_etw_session_by_name();
             return;

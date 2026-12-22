@@ -52,38 +52,35 @@ impl Tr064Client {
     /// Tries `WANPPPConnection:1` first (typical for DSL), then falls back to `WANIPConnection:1`
     /// (typical for Cable, Fiber, or IP-Client setups).
     pub async fn get_internet_status(&self) -> Result<InternetStatus> {
-        let (conn_type, control_url, service_type, status_xml) = match self
+        let ppp_status = self
             .soap_call(
                 "/upnp/control/wanpppconn1",
                 "urn:dslforum-org:service:WANPPPConnection:1",
                 "GetStatusInfo",
                 "",
             )
-            .await
-        {
-            Ok(xml) => (
-                "PPP".to_string(),
-                "/upnp/control/wanpppconn1",
-                "urn:dslforum-org:service:WANPPPConnection:1",
-                xml,
-            ),
-            Err(_) => {
-                let xml = self
-                    .soap_call(
-                        "/upnp/control/wanipconnection1",
-                        "urn:dslforum-org:service:WANIPConnection:1",
-                        "GetStatusInfo",
-                        "",
-                    )
-                    .await?;
-                (
-                    "IP".to_string(),
+            .await;
+        let ppp_connected = ppp_status
+            .as_ref()
+            .ok()
+            .and_then(|xml| find_tag_text(xml, "NewConnectionStatus"))
+            .is_some_and(|status| status.eq_ignore_ascii_case("Connected"));
+
+        let ip_status = if !ppp_connected {
+            Some(
+                self.soap_call(
                     "/upnp/control/wanipconnection1",
                     "urn:dslforum-org:service:WANIPConnection:1",
-                    xml,
+                    "GetStatusInfo",
+                    "",
                 )
-            }
+                .await,
+            )
+        } else {
+            None
         };
+        let (conn_type, control_url, service_type, status_xml) =
+            select_wan_status(ppp_status, ip_status)?;
 
         let ip_xml = match self
             .soap_call(control_url, service_type, "GetExternalIPAddress", "")
@@ -276,12 +273,60 @@ impl Tr064Client {
     }
 }
 
+fn select_wan_status(
+    ppp_status: Result<String>,
+    ip_status: Option<Result<String>>,
+) -> Result<(String, &'static str, &'static str, String)> {
+    let ppp_connected = ppp_status
+        .as_ref()
+        .ok()
+        .and_then(|xml| find_tag_text(xml, "NewConnectionStatus"))
+        .is_some_and(|status| status.eq_ignore_ascii_case("Connected"));
+
+    if ppp_connected {
+        return Ok((
+            "PPP".into(),
+            "/upnp/control/wanpppconn1",
+            "urn:dslforum-org:service:WANPPPConnection:1",
+            ppp_status?,
+        ));
+    }
+
+    match ip_status {
+        Some(Ok(xml)) => Ok((
+            "IP".into(),
+            "/upnp/control/wanipconnection1",
+            "urn:dslforum-org:service:WANIPConnection:1",
+            xml,
+        )),
+        Some(Err(ip_error)) => match ppp_status {
+            Ok(xml) => Ok((
+                "PPP".into(),
+                "/upnp/control/wanpppconn1",
+                "urn:dslforum-org:service:WANPPPConnection:1",
+                xml,
+            )),
+            Err(_) => Err(ip_error),
+        },
+        None => Ok((
+            "PPP".into(),
+            "/upnp/control/wanpppconn1",
+            "urn:dslforum-org:service:WANPPPConnection:1",
+            ppp_status?,
+        )),
+    }
+}
+
 fn is_valid_ipv6_value(value: &str) -> bool {
     let trimmed = value.trim();
     !trimmed.is_empty()
         && !matches!(
             trimmed,
-            "::" | "0::0" | "::0" | "0::" | "0:0:0:0:0:0:0:0" | "0000:0000:0000:0000:0000:0000:0000:0000"
+            "::" | "0::0"
+                | "::0"
+                | "0::"
+                | "0:0:0:0:0:0:0:0"
+                | "0000:0000:0000:0000:0000:0000:0000:0000"
         )
 }
 
@@ -342,7 +387,7 @@ fn parse_internet_status(
     link_xml: Option<&str>,
 ) -> Result<InternetStatus> {
     let status_doc = roxmltree::Document::parse(status_xml)
-        .map_err(|e| FritzError::Xml(format!("WAN-Status-XML ungültig: {e}")))?;
+        .map_err(|e| FritzError::Xml(format!("Invalid WAN status XML: {e}")))?;
 
     let status_tag = |tag: &str| -> Option<String> {
         status_doc
@@ -375,8 +420,7 @@ fn parse_internet_status(
     });
 
     let access_type = link_xml.and_then(|xml| find_tag_text(xml, "NewWANAccessType"));
-    let physical_link_status =
-        link_xml.and_then(|xml| find_tag_text(xml, "NewPhysicalLinkStatus"));
+    let physical_link_status = link_xml.and_then(|xml| find_tag_text(xml, "NewPhysicalLinkStatus"));
     let max_downstream_bps = link_xml
         .and_then(|xml| find_tag_text(xml, "NewLayer1DownstreamMaxBitRate"))
         .and_then(|v| v.parse::<u64>().ok());
@@ -408,7 +452,7 @@ fn now_ms() -> u64 {
 
 fn parse_addon_infos(xml: &str) -> Result<ThroughputSample> {
     let doc = roxmltree::Document::parse(xml)
-        .map_err(|e| FritzError::Xml(format!("GetAddonInfos-XML ungültig: {e}")))?;
+        .map_err(|e| FritzError::Xml(format!("Invalid GetAddonInfos XML: {e}")))?;
 
     let get_u64 = |tag: &str| -> Option<u64> {
         doc.descendants()
@@ -419,8 +463,8 @@ fn parse_addon_infos(xml: &str) -> Result<ThroughputSample> {
 
     let downstream_bytes_per_sec = get_u64("NewByteReceiveRate").unwrap_or(0);
     let upstream_bytes_per_sec = get_u64("NewByteSendRate").unwrap_or(0);
-    let total_bytes_received = get_u64("NewX_AVM_DE_TotalBytesReceived64")
-        .or_else(|| get_u64("NewTotalBytesReceived"));
+    let total_bytes_received =
+        get_u64("NewX_AVM_DE_TotalBytesReceived64").or_else(|| get_u64("NewTotalBytesReceived"));
     let total_bytes_sent =
         get_u64("NewX_AVM_DE_TotalBytesSent64").or_else(|| get_u64("NewTotalBytesSent"));
 
@@ -439,7 +483,7 @@ fn parse_online_monitor(
     total_bytes_sent: Option<u64>,
 ) -> Result<ThroughputSample> {
     let doc = roxmltree::Document::parse(xml)
-        .map_err(|e| FritzError::Xml(format!("OnlineMonitor-XML ungültig: {e}")))?;
+        .map_err(|e| FritzError::Xml(format!("Invalid OnlineMonitor XML: {e}")))?;
 
     let first_csv_u64 = |tag: &str| -> u64 {
         doc.descendants()
@@ -465,6 +509,49 @@ fn parse_online_monitor(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prefers_connected_ppp_status() {
+        let ppp = Ok("<NewConnectionStatus>Connected</NewConnectionStatus>".into());
+        let selected = select_wan_status(ppp, None).expect("selects connected PPP status");
+        assert_eq!(selected.0, "PPP");
+        assert_eq!(selected.1, "/upnp/control/wanpppconn1");
+    }
+
+    #[test]
+    fn prefers_ip_status_when_ppp_is_not_connected() {
+        let ppp = Ok("<NewConnectionStatus>Disconnected</NewConnectionStatus>".into());
+        let ip = Ok("<NewConnectionStatus>Connected</NewConnectionStatus>".into());
+        let selected = select_wan_status(ppp, Some(ip)).expect("selects WAN IP status");
+        assert_eq!(selected.0, "IP");
+        assert_eq!(selected.1, "/upnp/control/wanipconnection1");
+    }
+
+    #[test]
+    fn falls_back_to_ppp_when_ip_status_request_fails() {
+        let ppp = Ok("<NewConnectionStatus>Disconnected</NewConnectionStatus>".into());
+        let ip = Err(FritzError::HttpStatus {
+            status: 500,
+            body: "IP status unavailable".into(),
+        });
+        let selected = select_wan_status(ppp, Some(ip)).expect("falls back to PPP status");
+        assert_eq!(selected.0, "PPP");
+        assert_eq!(selected.1, "/upnp/control/wanpppconn1");
+    }
+
+    #[test]
+    fn returns_ip_error_when_both_status_requests_fail() {
+        let ppp = Err(FritzError::HttpStatus {
+            status: 500,
+            body: "PPP status unavailable".into(),
+        });
+        let ip = Err(FritzError::HttpStatus {
+            status: 502,
+            body: "IP status unavailable".into(),
+        });
+        let error = select_wan_status(ppp, Some(ip)).expect_err("returns the IP status error");
+        assert!(error.to_string().contains("IP status unavailable"));
+    }
 
     #[test]
     fn parses_internet_status_and_throughput() {

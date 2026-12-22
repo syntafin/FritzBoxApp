@@ -20,6 +20,7 @@ import SmartHomeView from "./views/SmartHomeView.vue";
 import TelephonyView from "./views/TelephonyView.vue";
 import SystemView from "./views/SystemView.vue";
 import ConnectionView from "./views/ConnectionView.vue";
+import DnsFilterView from "./views/DnsFilterView.vue";
 
 type NavKey =
   | "overview"
@@ -27,6 +28,7 @@ type NavKey =
   | "apps"
   | "hosts"
   | "smarthome"
+  | "dnsfilter"
   | "telephony"
   | "system"
   | "connection";
@@ -48,14 +50,15 @@ const webLoggingIn = ref(false);
 const hasWebToken = ref(!isDesktop && Boolean(getWebToken()));
 
 const allNavItems: { key: NavKey; label: string }[] = [
-  { key: "overview", label: "Übersicht" },
+  { key: "overview", label: "Overview" },
   { key: "internet", label: "Internet" },
-  { key: "apps", label: "Anwendungen" },
-  { key: "hosts", label: "Heimnetz" },
+  { key: "apps", label: "Applications" },
+  { key: "hosts", label: "Home network" },
   { key: "smarthome", label: "Smart Home" },
-  { key: "telephony", label: "Telefonie" },
+  { key: "dnsfilter", label: "DNS ad blocking" },
+  { key: "telephony", label: "Telephony" },
   { key: "system", label: "System" },
-  { key: "connection", label: "Verbindung" },
+  { key: "connection", label: "Connection" },
 ];
 
 const navItems = computed(() =>
@@ -66,14 +69,14 @@ const navItems = computed(() =>
 
 const themeOptions: { value: ThemePreference; label: string }[] = [
   { value: "system", label: "System" },
-  { value: "light", label: "Hell" },
-  { value: "dark", label: "Dunkel" },
+  { value: "light", label: "Light" },
+  { value: "dark", label: "Dark" },
 ];
 
 function onWebUnauthorized() {
   if (!isDesktop) {
     webAuthRequired.value = true;
-    webAuthError.value = "Sitzung abgelaufen oder API-Token ungültig.";
+    webAuthError.value = "Session expired or API token is invalid.";
   }
 }
 
@@ -94,7 +97,7 @@ async function initWebSession() {
     webAuthError.value = status.error || null;
   } else {
     webAuthRequired.value = true;
-    webAuthError.value = status.error || "Server nicht erreichbar.";
+    webAuthError.value = status.error || "Server is unreachable.";
   }
 }
 
@@ -115,7 +118,7 @@ async function submitWebLogin() {
   } else {
     clearWebToken();
     hasWebToken.value = false;
-    webAuthError.value = status.error || "API-Token ungültig.";
+    webAuthError.value = status.error || "Invalid API token.";
   }
 }
 
@@ -162,7 +165,7 @@ function openConnection() {
   <div v-if="!isDesktop && webBooting" class="web-login-shell">
     <section class="panel web-login-card">
       <h1>FritzBoxApp WebUI</h1>
-      <p class="empty-state" role="status">Verbindung zum Server wird geprüft...</p>
+      <p class="empty-state" role="status">Checking connection to the server...</p>
     </section>
   </div>
 
@@ -170,8 +173,8 @@ function openConnection() {
     <section class="panel web-login-card" aria-labelledby="web-login-heading">
       <h1 id="web-login-heading">FritzBoxApp WebUI</h1>
       <p class="field-hint" style="margin: 0 0 1rem">
-        Dieser Server ist mit einem API-Token geschützt. Bitte gib den konfigurierten
-        <code>API_TOKEN</code> ein.
+        This server is protected by an API token. Enter the configured
+        <code>API token</code> to sign in.
       </p>
 
       <div v-if="webAuthError" class="notice error" role="alert">
@@ -180,19 +183,19 @@ function openConnection() {
 
       <form class="form-grid" @submit.prevent="submitWebLogin">
         <div class="field">
-          <label for="web-api-token">API-Token</label>
+          <label for="web-api-token">API token</label>
           <input
             id="web-api-token"
             v-model="webTokenInput"
             type="password"
-            placeholder="API_TOKEN aus dem Server-Container"
+            placeholder="API token from the server container"
             autocomplete="current-password"
             required
           />
         </div>
         <div class="actions">
           <button type="submit" class="primary" :disabled="webLoggingIn || !webTokenInput.trim()">
-            {{ webLoggingIn ? "Prüft..." : "Anmelden" }}
+            {{ webLoggingIn ? "Checking..." : "Sign in" }}
           </button>
         </div>
       </form>
@@ -200,11 +203,11 @@ function openConnection() {
   </div>
 
   <div v-else class="app-shell">
-    <aside class="sidebar" aria-label="Hauptnavigation">
+    <aside class="sidebar" aria-label="Main navigation">
       <div>
         <div class="brand">
           <p class="brand-name">FritzBoxApp</p>
-          <p class="brand-host tabular">{{ connection.host || "Nicht konfiguriert" }}</p>
+          <p class="brand-host tabular">{{ connection.host || "Not configured" }}</p>
         </div>
 
         <nav class="nav-list">
@@ -234,13 +237,13 @@ function openConnection() {
               v-else-if="item.key === 'telephony' && telephony.activeCalls.length > 0"
               class="status-tag warn"
             >
-              Aktiv
+              Active
             </span>
             <span
               v-else-if="item.key === 'telephony' && telephony.unreadTamCount > 0"
               class="status-tag warn tabular"
             >
-              {{ telephony.unreadTamCount }} AB
+              {{ telephony.unreadTamCount }} voicemail
             </span>
             <span
               v-else-if="item.key === 'system' && fritz.system?.updateInfo.upgradeAvailable"
@@ -253,8 +256,8 @@ function openConnection() {
       </div>
 
       <div class="sidebar-footer">
-        <span class="theme-label">Erscheinungsbild</span>
-        <div class="theme-group" role="group" aria-label="Farbmodus wählen">
+        <span class="theme-label">Appearance</span>
+        <div class="theme-group" role="group" aria-label="Choose color mode">
           <button
             v-for="opt in themeOptions"
             :key="opt.value"
@@ -274,7 +277,7 @@ function openConnection() {
           style="width: 100%; margin-top: 0.6rem"
           @click="logoutWeb"
         >
-          Abmelden
+          Sign out
         </button>
       </div>
     </aside>
@@ -285,6 +288,7 @@ function openConnection() {
       <AppMonitorView v-else-if="activeView === 'apps' && isDesktop" />
       <HostsView v-else-if="activeView === 'hosts'" @open-connection="openConnection" />
       <SmartHomeView v-else-if="activeView === 'smarthome'" @open-connection="openConnection" />
+      <DnsFilterView v-else-if="activeView === 'dnsfilter'" @open-connection="openConnection" />
       <TelephonyView v-else-if="activeView === 'telephony'" @open-connection="openConnection" />
       <SystemView v-else-if="activeView === 'system'" @open-connection="openConnection" />
       <ConnectionView v-else-if="isDesktop" />

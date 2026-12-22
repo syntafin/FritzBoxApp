@@ -158,7 +158,7 @@ export const useTelephonyStore = defineStore("telephony", {
             connectionId: ev.connectionId,
             direction: "incoming",
             state: "ringing",
-            remoteNumber: ev.caller || "Unbekannt",
+            remoteNumber: ev.caller || "Unknown",
             localNumber: ev.called || "",
             startedAt: ev.timestamp,
           });
@@ -170,7 +170,7 @@ export const useTelephonyStore = defineStore("telephony", {
             connectionId: ev.connectionId,
             direction: "outgoing",
             state: "ringing",
-            remoteNumber: ev.called || "Unbekannt",
+            remoteNumber: ev.called || "Unknown",
             localNumber: ev.caller || "",
             startedAt: ev.timestamp,
           });
@@ -248,7 +248,7 @@ export const useTelephonyStore = defineStore("telephony", {
           await this.setTamMessageRead(msg, true);
         }
       } catch (err) {
-        this.tamError = `Nachricht konnte nicht geladen werden: ${String(err)}`;
+        this.tamError = `Could not load message: ${String(err)}`;
       } finally {
         this.audioLoadingKey = null;
       }
@@ -266,7 +266,7 @@ export const useTelephonyStore = defineStore("telephony", {
         });
         msg.isNew = !markedAsRead;
       } catch (err) {
-        this.tamError = `Status konnte nicht geändert werden: ${String(err)}`;
+        this.tamError = `Could not change status: ${String(err)}`;
       } finally {
         this.tamActionKey = null;
       }
@@ -289,7 +289,7 @@ export const useTelephonyStore = defineStore("telephony", {
           (m) => !(m.tamIndex === msg.tamIndex && m.messageIndex === msg.messageIndex)
         );
       } catch (err) {
-        this.tamError = `Nachricht konnte nicht gelöscht werden: ${String(err)}`;
+        this.tamError = `Could not delete message: ${String(err)}`;
       } finally {
         this.tamActionKey = null;
       }
@@ -310,7 +310,7 @@ export const useTelephonyStore = defineStore("telephony", {
           msg.isNew = false;
         }
       } catch (err) {
-        this.tamError = `Nicht alle Nachrichten konnten markiert werden: ${String(err)}`;
+        this.tamError = `Could not mark all messages: ${String(err)}`;
       } finally {
         this.tamBulkBusy = false;
       }
@@ -335,7 +335,7 @@ export const useTelephonyStore = defineStore("telephony", {
         this.playingAudioUrl = null;
         this.tamMessages = [];
       } catch (err) {
-        this.tamError = `Nicht alle Nachrichten konnten gelöscht werden: ${String(err)}`;
+        this.tamError = `Could not delete all messages: ${String(err)}`;
         await this.fetchTam();
       } finally {
         this.tamBulkBusy = false;
@@ -349,12 +349,12 @@ export const useTelephonyStore = defineStore("telephony", {
         await callBackend("block_phone_number", { number, label });
         this.blockStatus = {
           ok: true,
-          message: `Rufnummer ${number} wurde zur FRITZ!Box-Rufsperre hinzugefügt.`,
+          message: `Phone number ${number} was added to the FRITZ!Box call block list.`,
         };
       } catch (err) {
         this.blockStatus = {
           ok: false,
-          message: `Rufsperre fehlgeschlagen: ${String(err)}`,
+          message: `Call blocking failed: ${String(err)}`,
         };
       } finally {
         this.blockingNumber = null;
@@ -371,7 +371,7 @@ export const useTelephonyStore = defineStore("telephony", {
       } catch (err) {
         this.dialStatus = {
           ok: false,
-          message: `Anruf-Übergabe fehlgeschlagen: ${String(err)}`,
+          message: `Call handoff failed: ${String(err)}`,
         };
       }
     },

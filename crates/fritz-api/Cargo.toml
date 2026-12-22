@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+encoding_rs.workspace = true
 hex.workspace = true
 md-5.workspace = true
 pbkdf2.workspace = true

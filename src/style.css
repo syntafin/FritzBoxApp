@@ -289,6 +289,7 @@ button:disabled {
 input[type="text"],
 input[type="password"],
 input[type="search"],
+input[type="number"],
 select {
   min-height: 40px;
   padding: 0.45rem 0.7rem;
@@ -451,6 +452,14 @@ select {
 .field-hint {
   font-size: 0.8rem;
   color: var(--text-muted);
+}
+
+.router-restart-form input[type="number"] {
+  max-width: 13rem;
+}
+
+.router-restart-form button {
+  justify-self: start;
 }
 
 .checkbox-row {

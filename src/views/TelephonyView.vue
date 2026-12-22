@@ -130,19 +130,19 @@ const filteredContacts = computed(() => {
 function callTypeLabel(type: string): string {
   switch (type) {
     case "incoming":
-      return "Eingehend";
+      return "Incoming";
     case "missed":
-      return "Verpasst";
+      return "Missed";
     case "outgoing":
-      return "Ausgehend";
+      return "Outgoing";
     case "active_incoming":
-      return "Aktiv (ein)";
+      return "Active (incoming)";
     case "active_outgoing":
-      return "Aktiv (aus)";
+      return "Active (outgoing)";
     case "rejected":
-      return "Abgewiesen";
+      return "Rejected";
     default:
-      return "Unbekannt";
+      return "Unknown";
   }
 }
 
@@ -156,11 +156,11 @@ function callTypeClass(type: string): string {
 function numberTypeLabel(raw: string): string {
   switch (raw.toLowerCase()) {
     case "mobile":
-      return "Mobil";
+      return "Mobile";
     case "home":
-      return "Privat";
+      return "Home";
     case "work":
-      return "Geschäftlich";
+      return "Work";
     case "fax_work":
     case "fax_home":
       return "Fax";
@@ -193,24 +193,24 @@ function refreshCurrentTab() {
   <div>
     <header class="view-header">
       <div>
-        <h1>Telefonie</h1>
-        <p>Laufende Anrufe, Anrufliste, Anrufbeantworter und Telefonbuch.</p>
+        <h1>Telephony</h1>
+        <p>Active calls, call history, voicemail, and phone book.</p>
       </div>
       <div class="actions">
         <span
           class="status-tag"
           :class="tel.callmonitorStatus.connected ? 'ok' : 'neutral'"
-          :title="tel.callmonitorStatus.lastError || 'TCP Port 1012 verbunden'"
+          :title="tel.callmonitorStatus.lastError || 'TCP port 1012 connected'"
         >
-          {{ tel.callmonitorStatus.connected ? "CallMonitor aktiv" : "CallMonitor inaktiv" }}
+          {{ tel.callmonitorStatus.connected ? "Call monitoring active" : "Call monitoring inactive" }}
         </span>
-        <button type="button" @click="refreshCurrentTab">Aktualisieren</button>
+        <button type="button" @click="refreshCurrentTab">Refresh</button>
       </div>
     </header>
 
     <!-- Live active calls from CallMonitor -->
     <section v-if="tel.activeCalls.length > 0" class="panel" aria-labelledby="live-calls-heading">
-      <h2 id="live-calls-heading">Laufende Anrufe</h2>
+      <h2 id="live-calls-heading">Active calls</h2>
       <div class="form-grid" style="max-width: none">
         <div v-for="call in tel.activeCalls" :key="call.connectionId" class="metric-box">
           <div class="panel-header" style="margin-bottom: 0.35rem">
@@ -220,17 +220,17 @@ function refreshCurrentTab() {
             <span class="status-tag" :class="call.state === 'connected' ? 'ok' : 'warn'">
               {{
                 call.state === "connected"
-                  ? "Verbunden"
+                  ? "Connected"
                   : call.direction === "incoming"
-                    ? "Klingelt (eingehend)"
-                    : "Ruft an (ausgehend)"
+                    ? "Ringing (incoming)"
+                    : "Calling (outgoing)"
               }}
             </span>
           </div>
           <div class="field-hint tabular">
-            Rufnummer: {{ call.remoteNumber }}
-            <template v-if="call.localNumber"> · Leitung: {{ call.localNumber }}</template>
-            · Beginn: {{ call.startedAt }}
+            Phone number: {{ call.remoteNumber }}
+            <template v-if="call.localNumber"> · Line: {{ call.localNumber }}</template>
+            · Started: {{ call.startedAt }}
           </div>
         </div>
       </div>
@@ -241,7 +241,7 @@ function refreshCurrentTab() {
       class="notice"
       role="status"
     >
-      <strong>Hinweis zu laufenden Anrufen:</strong> {{ tel.callmonitorStatus.lastError }}
+      <strong>Active call notice:</strong> {{ tel.callmonitorStatus.lastError }}
     </div>
 
     <div
@@ -257,16 +257,16 @@ function refreshCurrentTab() {
       <input
         v-model="quickDialNumber"
         type="search"
-        aria-label="Schnellwahl-Rufnummer"
-        placeholder="Schnellwahl über SIP-Client (z. B. 030123456)..."
+        aria-label="Quick dial number"
+        placeholder="Quick dial via SIP client (e.g. 030123456)..."
       />
       <button type="submit" class="primary" :disabled="!quickDialNumber.trim()">
-        Anrufen
+        Call
       </button>
     </form>
 
     <!-- Sub-Navigation Tabs -->
-    <div class="segment-group" role="tablist" aria-label="Telefonie-Bereiche" style="margin-bottom: 1.25rem">
+    <div class="segment-group" role="tablist" aria-label="Telephony sections" style="margin-bottom: 1.25rem">
       <button
         type="button"
         role="tab"
@@ -275,7 +275,7 @@ function refreshCurrentTab() {
         :aria-selected="activeTab === 'calls'"
         @click="activeTab = 'calls'"
       >
-        Anrufliste ({{ tel.calls.length }})
+        Call history ({{ tel.calls.length }})
       </button>
       <button
         type="button"
@@ -285,7 +285,7 @@ function refreshCurrentTab() {
         :aria-selected="activeTab === 'tam'"
         @click="activeTab = 'tam'"
       >
-        Anrufbeantworter ({{ tel.tamMessages.length
+        Voicemail ({{ tel.tamMessages.length
         }}<template v-if="tel.unreadTamCount > 0">, {{ tel.unreadTamCount }} neu</template>)
       </button>
       <button
@@ -296,7 +296,7 @@ function refreshCurrentTab() {
         :aria-selected="activeTab === 'phonebook'"
         @click="activeTab = 'phonebook'"
       >
-        Telefonbuch ({{ tel.contacts.length }})
+        Phone book ({{ tel.contacts.length }})
       </button>
     </div>
 
@@ -312,10 +312,10 @@ function refreshCurrentTab() {
       </div>
 
       <div v-if="tel.callsError" class="notice error" role="alert">
-        <div>Anrufliste konnte nicht geladen werden: {{ tel.callsError }}</div>
+        <div>Could not load call history: {{ tel.callsError }}</div>
         <div class="notice-actions">
           <button type="button" class="small" @click="emit('open-connection')">
-            Verbindung prüfen
+            Check connection
           </button>
         </div>
       </div>
@@ -324,17 +324,17 @@ function refreshCurrentTab() {
         <input
           v-model="callSearch"
           type="search"
-          aria-label="Anrufliste durchsuchen"
-          placeholder="Nach Name, Nummer oder Gerät suchen..."
+          aria-label="Search call history"
+          placeholder="Search by name, number, or device..."
         />
-        <div class="segment-group" role="group" aria-label="Anruftyp filtern">
+        <div class="segment-group" role="group" aria-label="Filter call type">
           <button
             type="button"
             class="segment-btn"
             :class="{ active: callFilter === 'all' }"
             @click="callFilter = 'all'"
           >
-            Alle
+            All
           </button>
           <button
             type="button"
@@ -342,7 +342,7 @@ function refreshCurrentTab() {
             :class="{ active: callFilter === 'incoming' }"
             @click="callFilter = 'incoming'"
           >
-            Eingehend
+            Incoming
           </button>
           <button
             type="button"
@@ -350,7 +350,7 @@ function refreshCurrentTab() {
             :class="{ active: callFilter === 'missed' }"
             @click="callFilter = 'missed'"
           >
-            Verpasst
+            Missed
           </button>
           <button
             type="button"
@@ -358,17 +358,17 @@ function refreshCurrentTab() {
             :class="{ active: callFilter === 'outgoing' }"
             @click="callFilter = 'outgoing'"
           >
-            Ausgehend
+            Outgoing
           </button>
         </div>
       </div>
 
       <p v-if="tel.callsLoading && tel.calls.length === 0" class="empty-state" role="status">
-        Anrufliste wird von der FRITZ!Box geladen...
+        Loading call history from the FRITZ!Box...
       </p>
 
       <p v-else-if="filteredCalls.length === 0" class="empty-state">
-        Keine Anrufe für den aktuellen Filter gefunden.
+        No calls match the current filter.
       </p>
 
       <div v-else class="table-wrap">
@@ -376,10 +376,10 @@ function refreshCurrentTab() {
           <thead>
             <tr>
               <th>Typ</th>
-              <th>Kontakt / Rufnummer</th>
+              <th>Contact / phone number</th>
               <th>Datum</th>
               <th>Dauer</th>
-              <th>Gerät</th>
+              <th>Device</th>
               <th>Aktion</th>
             </tr>
           </thead>
@@ -397,7 +397,7 @@ function refreshCurrentTab() {
                     (call.callType === "outgoing" || call.callType === "active_outgoing"
                       ? call.called
                       : call.caller) ||
-                    "Unbekannt"
+                    "Unknown"
                   }}
                 </strong>
                 <div
@@ -413,7 +413,7 @@ function refreshCurrentTab() {
               </td>
               <td class="tabular">{{ call.date }}</td>
               <td class="tabular">{{ call.duration || "0:00" }}</td>
-              <td>{{ call.device || "Nicht gemeldet" }}</td>
+              <td>{{ call.device || "Not reported" }}</td>
               <td>
                 <div class="actions">
                   <button
@@ -422,7 +422,7 @@ function refreshCurrentTab() {
                     class="small primary"
                     @click="tel.dialNumber(callRemoteNumber(call))"
                   >
-                    Anrufen
+                    Call
                   </button>
 
                   <template
@@ -443,14 +443,14 @@ function refreshCurrentTab() {
                           tel.blockPhoneNumber(call.caller, call.name);
                         "
                       >
-                        Wirklich sperren
+                        Confirm block
                       </button>
                       <button
                         type="button"
                         class="small"
                         @click="confirmBlockNumber = null"
                       >
-                        Abbrechen
+                        Cancel
                       </button>
                     </template>
                     <button
@@ -460,7 +460,7 @@ function refreshCurrentTab() {
                       :disabled="tel.blockingNumber === call.caller"
                       @click="confirmBlockNumber = call.caller"
                     >
-                      Sperren
+                      Block
                     </button>
                   </template>
                 </div>
@@ -471,7 +471,7 @@ function refreshCurrentTab() {
       </div>
     </section>
 
-    <!-- Tab 2: Answering Machine (TAM) -->
+    <!-- Tab 2: Answering machine (TAM) -->
     <section v-else-if="activeTab === 'tam'" class="panel">
       <div v-if="tel.tamError" class="notice error" role="alert">
         {{ tel.tamError }}
@@ -486,7 +486,7 @@ function refreshCurrentTab() {
             :disabled="tel.tamBulkBusy"
             @click="tel.markAllTamRead"
           >
-            {{ tel.tamBulkBusy ? "Markiert..." : `Alle als gehört markieren (${tel.unreadTamCount})` }}
+            {{ tel.tamBulkBusy ? "Marking messages as heard..." : `Mark all as heard (${tel.unreadTamCount})` }}
           </button>
 
           <template v-if="confirmDeleteAllTam">
@@ -499,7 +499,8 @@ function refreshCurrentTab() {
                 tel.deleteAllTamMessages();
               "
             >
-              Wirklich alle {{ tel.tamMessages.length }} löschen
+              Delete all {{ tel.tamMessages.length }}
+              {{ tel.tamMessages.length === 1 ? "message" : "messages" }}?
             </button>
             <button
               type="button"
@@ -507,7 +508,7 @@ function refreshCurrentTab() {
               :disabled="tel.tamBulkBusy"
               @click="confirmDeleteAllTam = false"
             >
-              Abbrechen
+              Cancel
             </button>
           </template>
           <button
@@ -517,12 +518,12 @@ function refreshCurrentTab() {
             :disabled="tel.tamBulkBusy"
             @click="confirmDeleteAllTam = true"
           >
-            Alle löschen
+            Delete all
           </button>
         </div>
 
         <label class="volume-control" for="tam-volume">
-          <span>Lautstärke</span>
+          <span>Volume</span>
           <input
             id="tam-volume"
             v-model.number="tamVolume"
@@ -536,18 +537,18 @@ function refreshCurrentTab() {
       </div>
 
       <p v-if="tel.tamLoading && tel.tamMessages.length === 0" class="empty-state" role="status">
-        Anrufbeantworter-Nachrichten werden geladen...
+        Loading voicemail messages...
       </p>
 
       <p v-else-if="tel.tamMessages.length === 0" class="empty-state">
-        Keine Nachrichten auf dem Anrufbeantworter vorhanden.
+        No voicemail messages.
       </p>
 
       <div v-else class="form-grid" style="max-width: none">
         <article v-for="msg in tel.tamMessages" :key="msgKey(msg)" class="metric-box">
           <div class="panel-header" style="margin-bottom: 0.4rem">
             <div>
-              <strong>{{ msg.name || msg.caller || "Unbekannter Anrufer" }}</strong>
+              <strong>{{ msg.name || msg.caller || "Unknown caller" }}</strong>
               <span
                 v-if="msg.name && msg.caller"
                 class="field-hint tabular"
@@ -557,7 +558,7 @@ function refreshCurrentTab() {
               </span>
             </div>
             <span class="status-tag" :class="msg.isNew ? 'warn' : 'neutral'">
-              {{ msg.isNew ? "Neu" : "Gehört" }}
+              {{ msg.isNew ? "New" : "Heard" }}
             </span>
           </div>
 
@@ -572,9 +573,9 @@ function refreshCurrentTab() {
               :disabled="!msg.path || tel.audioLoadingKey === msgKey(msg)"
               @click="tel.playTamMessage(msg)"
             >
-              <template v-if="tel.audioLoadingKey === msgKey(msg)">Lädt Audio...</template>
-              <template v-else-if="tel.playingKey === msgKey(msg)">Player schließen</template>
-              <template v-else>Abhören</template>
+              <template v-if="tel.audioLoadingKey === msgKey(msg)">Loading audio...</template>
+              <template v-else-if="tel.playingKey === msgKey(msg)">Close player</template>
+              <template v-else>Listen</template>
             </button>
 
             <button
@@ -583,7 +584,7 @@ function refreshCurrentTab() {
               class="small"
               @click="tel.dialNumber(msg.caller)"
             >
-              Zurückrufen
+              Call back
             </button>
 
             <button
@@ -592,7 +593,7 @@ function refreshCurrentTab() {
               :disabled="tel.tamActionKey === msgKey(msg)"
               @click="tel.setTamMessageRead(msg, msg.isNew)"
             >
-              {{ msg.isNew ? "Als gehört markieren" : "Als neu markieren" }}
+              {{ msg.isNew ? "Mark as heard" : "Mark as new" }}
             </button>
 
             <template v-if="confirmDeleteKey === msgKey(msg)">
@@ -602,14 +603,14 @@ function refreshCurrentTab() {
                 :disabled="tel.tamActionKey === msgKey(msg)"
                 @click="confirmAndDelete(msg)"
               >
-                Endgültig löschen
+                Delete permanently
               </button>
               <button
                 type="button"
                 class="small"
                 @click="confirmDeleteKey = null"
               >
-                Abbrechen
+                Cancel
               </button>
             </template>
             <button
@@ -619,7 +620,7 @@ function refreshCurrentTab() {
               :disabled="tel.tamActionKey === msgKey(msg)"
               @click="confirmDeleteKey = msgKey(msg)"
             >
-              Löschen
+              Delete
             </button>
           </div>
 
@@ -649,17 +650,17 @@ function refreshCurrentTab() {
         <input
           v-model="contactSearch"
           type="search"
-          aria-label="Telefonbuch durchsuchen"
-          placeholder="Kontakt oder Rufnummer suchen..."
+          aria-label="Search phone book"
+          placeholder="Search by contact or phone number..."
         />
       </div>
 
       <p v-if="tel.contactsLoading && tel.contacts.length === 0" class="empty-state" role="status">
-        Telefonbuch wird geladen...
+        Loading phone book...
       </p>
 
       <p v-else-if="filteredContacts.length === 0" class="empty-state">
-        Keine Kontakte gefunden.
+        No contacts found.
       </p>
 
       <div v-else class="table-wrap">
@@ -667,8 +668,8 @@ function refreshCurrentTab() {
           <thead>
             <tr>
               <th>Name</th>
-              <th>Rufnummern</th>
-              <th>Telefonbuch</th>
+              <th>Phone numbers</th>
+              <th>Phone book</th>
             </tr>
           </thead>
           <tbody>
@@ -690,7 +691,7 @@ function refreshCurrentTab() {
                     class="small"
                     @click="tel.dialNumber(num.number)"
                   >
-                    Anrufen
+                    Call
                   </button>
                 </div>
               </td>

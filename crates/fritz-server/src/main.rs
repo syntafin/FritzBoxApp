@@ -14,9 +14,9 @@ use fritz_api::aha::AhaClient;
 use fritz_api::callmonitor::parse_callmonitor_line;
 use fritz_api::tr064::Tr064Client;
 use fritz_api::{
-    CallEntry, DeviceLogEntry, DslLineInfo, FritzConfig, FritzError, InternetStatus, NetworkHost,
-    PhonebookContact, SmartHomeDevice, SystemStatus, TamInfo, TamMessage, ThroughputSample,
-    WlanNetworkInfo,
+    CallEntry, DeviceLogEntry, DnsFilterSnapshot, DslLineInfo, FritzConfig, FritzError,
+    InternetStatus, NetworkHost, PhonebookContact, SmartHomeDevice, SystemStatus, TamInfo,
+    TamMessage, ThroughputSample, WlanNetworkInfo,
 };
 use fritz_store::{
     DevicePresence, DslHistoryPoint, HistoryRange, HistoryResponse, HostSnapshot,
@@ -119,6 +119,257 @@ impl AhaHub {
                     .map_err(|e| e.to_string())
             }
             Err(err) => Err(err.to_string()),
+        }
+    }
+
+    async fn get_dns_filter(&self) -> Result<DnsFilterSnapshot, String> {
+        let client = AhaClient::new(self.config.clone()).map_err(|error| error.to_string())?;
+        let mut sid_guard = self.sid.lock().await;
+        let sid = match sid_guard.as_ref() {
+            Some(sid) => sid.clone(),
+            None => {
+                let (sid, _) = client.login().await.map_err(|error| error.to_string())?;
+                *sid_guard = Some(sid.clone());
+                sid
+            }
+        };
+        match load_dns_filter_snapshot(&client, &sid).await {
+            Ok(snapshot) => Ok(snapshot),
+            Err(FritzError::AuthFailed(_)) => {
+                let (new_sid, _) = client.login().await.map_err(|error| error.to_string())?;
+                *sid_guard = Some(new_sid.clone());
+                load_dns_filter_snapshot(&client, &new_sid)
+                    .await
+                    .map_err(|error| error.to_string())
+            }
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    async fn set_dns_filter_enabled(&self, enabled: bool) -> Result<(), String> {
+        let client = AhaClient::new(self.config.clone()).map_err(|error| error.to_string())?;
+        let mut sid_guard = self.sid.lock().await;
+        let sid = match sid_guard.as_ref() {
+            Some(sid) => sid.clone(),
+            None => {
+                let (sid, _) = client.login().await.map_err(|error| error.to_string())?;
+                *sid_guard = Some(sid.clone());
+                sid
+            }
+        };
+        match client.set_dns_filter_enabled_with_sid(&sid, enabled).await {
+            Ok(()) => Ok(()),
+            Err(FritzError::AuthFailed(_)) => {
+                let (new_sid, _) = client.login().await.map_err(|error| error.to_string())?;
+                *sid_guard = Some(new_sid.clone());
+                client
+                    .set_dns_filter_enabled_with_sid(&new_sid, enabled)
+                    .await
+                    .map_err(|error| error.to_string())
+            }
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    async fn set_dns_filter_auto_update(
+        &self,
+        enabled: bool,
+        interval_seconds: u64,
+    ) -> Result<(), String> {
+        let client = AhaClient::new(self.config.clone()).map_err(|error| error.to_string())?;
+        let mut sid_guard = self.sid.lock().await;
+        let sid = match sid_guard.as_ref() {
+            Some(sid) => sid.clone(),
+            None => {
+                let (sid, _) = client.login().await.map_err(|error| error.to_string())?;
+                *sid_guard = Some(sid.clone());
+                sid
+            }
+        };
+        match client
+            .set_dns_filter_auto_update_with_sid(&sid, enabled, interval_seconds)
+            .await
+        {
+            Ok(()) => Ok(()),
+            Err(FritzError::AuthFailed(_)) => {
+                let (new_sid, _) = client.login().await.map_err(|error| error.to_string())?;
+                *sid_guard = Some(new_sid.clone());
+                client
+                    .set_dns_filter_auto_update_with_sid(&new_sid, enabled, interval_seconds)
+                    .await
+                    .map_err(|error| error.to_string())
+            }
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    async fn upsert_dns_filter_domain(
+        &self,
+        domain: &str,
+        action: &str,
+        comment: &str,
+    ) -> Result<(), String> {
+        let client = AhaClient::new(self.config.clone()).map_err(|error| error.to_string())?;
+        let mut sid_guard = self.sid.lock().await;
+        let sid = match sid_guard.as_ref() {
+            Some(sid) => sid.clone(),
+            None => {
+                let (sid, _) = client.login().await.map_err(|error| error.to_string())?;
+                *sid_guard = Some(sid.clone());
+                sid
+            }
+        };
+        match client
+            .upsert_dns_filter_domain_with_sid(&sid, domain, action, comment)
+            .await
+        {
+            Ok(()) => Ok(()),
+            Err(FritzError::AuthFailed(_)) => {
+                let (new_sid, _) = client.login().await.map_err(|error| error.to_string())?;
+                *sid_guard = Some(new_sid.clone());
+                client
+                    .upsert_dns_filter_domain_with_sid(&new_sid, domain, action, comment)
+                    .await
+                    .map_err(|error| error.to_string())
+            }
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    async fn remove_dns_filter_domain(&self, uid: &str) -> Result<(), String> {
+        let client = AhaClient::new(self.config.clone()).map_err(|error| error.to_string())?;
+        let mut sid_guard = self.sid.lock().await;
+        let sid = match sid_guard.as_ref() {
+            Some(sid) => sid.clone(),
+            None => {
+                let (sid, _) = client.login().await.map_err(|error| error.to_string())?;
+                *sid_guard = Some(sid.clone());
+                sid
+            }
+        };
+        match client.remove_dns_filter_domain_with_sid(&sid, uid).await {
+            Ok(()) => Ok(()),
+            Err(FritzError::AuthFailed(_)) => {
+                let (new_sid, _) = client.login().await.map_err(|error| error.to_string())?;
+                *sid_guard = Some(new_sid.clone());
+                client
+                    .remove_dns_filter_domain_with_sid(&new_sid, uid)
+                    .await
+                    .map_err(|error| error.to_string())
+            }
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    async fn create_dns_filter_list(&self, name: &str, url: &str) -> Result<String, String> {
+        let client = AhaClient::new(self.config.clone()).map_err(|error| error.to_string())?;
+        let mut sid_guard = self.sid.lock().await;
+        let sid = match sid_guard.as_ref() {
+            Some(sid) => sid.clone(),
+            None => {
+                let (sid, _) = client.login().await.map_err(|error| error.to_string())?;
+                *sid_guard = Some(sid.clone());
+                sid
+            }
+        };
+        match client.create_dns_filter_list_with_sid(&sid, name, url).await {
+            Ok(uid) => Ok(uid),
+            Err(FritzError::AuthFailed(_)) => {
+                let (new_sid, _) = client.login().await.map_err(|error| error.to_string())?;
+                *sid_guard = Some(new_sid.clone());
+                client
+                    .create_dns_filter_list_with_sid(&new_sid, name, url)
+                    .await
+                    .map_err(|error| error.to_string())
+            }
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    async fn update_dns_filter_list(
+        &self,
+        uid: &str,
+        name: &str,
+        url: &str,
+    ) -> Result<(), String> {
+        let client = AhaClient::new(self.config.clone()).map_err(|error| error.to_string())?;
+        let mut sid_guard = self.sid.lock().await;
+        let sid = match sid_guard.as_ref() {
+            Some(sid) => sid.clone(),
+            None => {
+                let (sid, _) = client.login().await.map_err(|error| error.to_string())?;
+                *sid_guard = Some(sid.clone());
+                sid
+            }
+        };
+        match client.update_dns_filter_list_with_sid(&sid, uid, name, url).await {
+            Ok(()) => Ok(()),
+            Err(FritzError::AuthFailed(_)) => {
+                let (new_sid, _) = client.login().await.map_err(|error| error.to_string())?;
+                *sid_guard = Some(new_sid.clone());
+                client
+                    .update_dns_filter_list_with_sid(&new_sid, uid, name, url)
+                    .await
+                    .map_err(|error| error.to_string())
+            }
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    async fn set_dns_filter_list_enabled(
+        &self,
+        uid: &str,
+        enabled: bool,
+    ) -> Result<(), String> {
+        let client = AhaClient::new(self.config.clone()).map_err(|error| error.to_string())?;
+        let mut sid_guard = self.sid.lock().await;
+        let sid = match sid_guard.as_ref() {
+            Some(sid) => sid.clone(),
+            None => {
+                let (sid, _) = client.login().await.map_err(|error| error.to_string())?;
+                *sid_guard = Some(sid.clone());
+                sid
+            }
+        };
+        match client
+            .set_dns_filter_list_enabled_with_sid(&sid, uid, enabled)
+            .await
+        {
+            Ok(()) => Ok(()),
+            Err(FritzError::AuthFailed(_)) => {
+                let (new_sid, _) = client.login().await.map_err(|error| error.to_string())?;
+                *sid_guard = Some(new_sid.clone());
+                client
+                    .set_dns_filter_list_enabled_with_sid(&new_sid, uid, enabled)
+                    .await
+                    .map_err(|error| error.to_string())
+            }
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    async fn remove_dns_filter_list(&self, uid: &str) -> Result<(), String> {
+        let client = AhaClient::new(self.config.clone()).map_err(|error| error.to_string())?;
+        let mut sid_guard = self.sid.lock().await;
+        let sid = match sid_guard.as_ref() {
+            Some(sid) => sid.clone(),
+            None => {
+                let (sid, _) = client.login().await.map_err(|error| error.to_string())?;
+                *sid_guard = Some(sid.clone());
+                sid
+            }
+        };
+        match client.remove_dns_filter_list_with_sid(&sid, uid).await {
+            Ok(()) => Ok(()),
+            Err(FritzError::AuthFailed(_)) => {
+                let (new_sid, _) = client.login().await.map_err(|error| error.to_string())?;
+                *sid_guard = Some(new_sid.clone());
+                client
+                    .remove_dns_filter_list_with_sid(&new_sid, uid)
+                    .await
+                    .map_err(|error| error.to_string())
+            }
+            Err(error) => Err(error.to_string()),
         }
     }
 
@@ -235,6 +486,19 @@ impl AhaHub {
     }
 }
 
+async fn load_dns_filter_snapshot(
+    client: &AhaClient,
+    sid: &str,
+) -> fritz_api::Result<DnsFilterSnapshot> {
+    let settings = client.get_dns_filter_with_sid(sid).await?;
+    let domains = client.get_dns_filter_domains_with_sid(sid).await?;
+    let domains = domains
+        .as_array()
+        .cloned()
+        .ok_or_else(|| FritzError::Xml("FRITZ!Box returned an invalid DNS domain list.".into()))?;
+    Ok(DnsFilterSnapshot { settings, domains })
+}
+
 struct ServerState {
     store: Arc<ThroughputStore>,
     fritz_config: FritzConfig,
@@ -300,6 +564,52 @@ struct TargetTempPayload {
 }
 
 #[derive(Deserialize)]
+struct DnsFilterEnabledPayload {
+    enabled: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DnsFilterAutoUpdatePayload {
+    enabled: bool,
+    interval_seconds: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DnsFilterDomainPayload {
+    domain: String,
+    action: String,
+    comment: String,
+}
+
+#[derive(Deserialize)]
+struct DnsFilterRemoveDomainPayload {
+    uid: String,
+}
+
+#[derive(Deserialize)]
+struct DnsFilterListCreatePayload {
+    name: String,
+    url: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DnsFilterListUpdatePayload {
+    uid: String,
+    name: String,
+    url: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DnsFilterListEnabledPayload {
+    uid: String,
+    enabled: bool,
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct WolPayload {
     mac_address: String,
@@ -355,7 +665,12 @@ fn now_sec() -> i64 {
 fn env_bool(key: &str, default: bool) -> bool {
     std::env::var(key)
         .ok()
-        .map(|v| matches!(v.trim().to_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+        .map(|v| {
+            matches!(
+                v.trim().to_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            )
+        })
         .unwrap_or(default)
 }
 
@@ -380,7 +695,10 @@ fn check_auth_with_query(
     if header_token == Some(token.as_str()) || query_token.map(str::trim) == Some(token.as_str()) {
         Ok(())
     } else {
-        Err((StatusCode::UNAUTHORIZED, "API-Token ungültig oder fehlt.".into()))
+        Err((
+            StatusCode::UNAUTHORIZED,
+            "API token is invalid or missing.".into(),
+        ))
     }
 }
 
@@ -399,7 +717,10 @@ fn render_qr_svg(payload: &str) -> Option<String> {
     Some(svg_str)
 }
 
-async fn health(State(state): State<Arc<ServerState>>, headers: HeaderMap) -> ApiResult<HealthResponse> {
+async fn health(
+    State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
+) -> ApiResult<HealthResponse> {
     check_auth(&headers, &state.api_token)?;
     Ok(Json(HealthResponse {
         ok: true,
@@ -417,7 +738,11 @@ async fn throughput_history(
     Query(q): Query<RangeQuery>,
 ) -> ApiResult<HistoryResponse> {
     check_auth(&headers, &state.api_token)?;
-    state.store.query_history(q.range).map(Json).map_err(internal_err)
+    state
+        .store
+        .query_history(q.range)
+        .map(Json)
+        .map_err(internal_err)
 }
 
 async fn volume_history(
@@ -513,6 +838,131 @@ async fn set_smarthome_target_temp(
         .await
         .map(Json)
         .map_err(internal_err)
+}
+
+async fn get_dns_filter(
+    State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
+) -> ApiResult<DnsFilterSnapshot> {
+    check_auth(&headers, &state.api_token)?;
+    state
+        .aha
+        .get_dns_filter()
+        .await
+        .map(Json)
+        .map_err(internal_err)
+}
+
+async fn set_dns_filter_enabled(
+    State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
+    Json(payload): Json<DnsFilterEnabledPayload>,
+) -> ApiResult<()> {
+    check_auth(&headers, &state.api_token)?;
+    state
+        .aha
+        .set_dns_filter_enabled(payload.enabled)
+        .await
+        .map_err(internal_err)?;
+    Ok(Json(()))
+}
+
+async fn set_dns_filter_auto_update(
+    State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
+    Json(payload): Json<DnsFilterAutoUpdatePayload>,
+) -> ApiResult<()> {
+    check_auth(&headers, &state.api_token)?;
+    state
+        .aha
+        .set_dns_filter_auto_update(payload.enabled, payload.interval_seconds)
+        .await
+        .map_err(internal_err)?;
+    Ok(Json(()))
+}
+
+async fn upsert_dns_filter_domain(
+    State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
+    Json(payload): Json<DnsFilterDomainPayload>,
+) -> ApiResult<()> {
+    check_auth(&headers, &state.api_token)?;
+    state
+        .aha
+        .upsert_dns_filter_domain(&payload.domain, &payload.action, &payload.comment)
+        .await
+        .map_err(internal_err)?;
+    Ok(Json(()))
+}
+
+async fn remove_dns_filter_domain(
+    State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
+    Json(payload): Json<DnsFilterRemoveDomainPayload>,
+) -> ApiResult<()> {
+    check_auth(&headers, &state.api_token)?;
+    state
+        .aha
+        .remove_dns_filter_domain(&payload.uid)
+        .await
+        .map_err(internal_err)?;
+    Ok(Json(()))
+}
+
+async fn create_dns_filter_list(
+    State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
+    Json(payload): Json<DnsFilterListCreatePayload>,
+) -> ApiResult<String> {
+    check_auth(&headers, &state.api_token)?;
+    state
+        .aha
+        .create_dns_filter_list(&payload.name, &payload.url)
+        .await
+        .map(Json)
+        .map_err(internal_err)
+}
+
+async fn update_dns_filter_list(
+    State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
+    Json(payload): Json<DnsFilterListUpdatePayload>,
+) -> ApiResult<()> {
+    check_auth(&headers, &state.api_token)?;
+    state
+        .aha
+        .update_dns_filter_list(&payload.uid, &payload.name, &payload.url)
+        .await
+        .map_err(internal_err)?;
+    Ok(Json(()))
+}
+
+async fn set_dns_filter_list_enabled(
+    State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
+    Json(payload): Json<DnsFilterListEnabledPayload>,
+) -> ApiResult<()> {
+    check_auth(&headers, &state.api_token)?;
+    state
+        .aha
+        .set_dns_filter_list_enabled(&payload.uid, payload.enabled)
+        .await
+        .map_err(internal_err)?;
+    Ok(Json(()))
+}
+
+async fn remove_dns_filter_list(
+    State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
+    Json(payload): Json<DnsFilterRemoveDomainPayload>,
+) -> ApiResult<()> {
+    check_auth(&headers, &state.api_token)?;
+    state
+        .aha
+        .remove_dns_filter_list(&payload.uid)
+        .await
+        .map_err(internal_err)?;
+    Ok(Json(()))
 }
 
 // --- Live Internet / Throughput / DSL Endpoints ---
@@ -622,7 +1072,10 @@ async fn set_host_wan_access(
         .await
         .map_err(internal_err)?;
     if let Some((_, ref mut hosts)) = *state.hosts_cache.write().await {
-        if let Some(h) = hosts.iter_mut().find(|h| h.ip_address == payload.ip_address) {
+        if let Some(h) = hosts
+            .iter_mut()
+            .find(|h| h.ip_address == payload.ip_address)
+        {
             h.disallowed = payload.disallow;
         }
     }
@@ -689,7 +1142,11 @@ async fn get_device_log(
 ) -> ApiResult<Vec<DeviceLogEntry>> {
     check_auth(&headers, &state.api_token)?;
     let client = Tr064Client::new(state.fritz_config.clone()).map_err(internal_err)?;
-    client.get_device_log().await.map(Json).map_err(internal_err)
+    client
+        .get_device_log()
+        .await
+        .map(Json)
+        .map_err(internal_err)
 }
 
 // --- Telephony Endpoints ---
@@ -732,7 +1189,11 @@ async fn get_tam_audio(
     Query(q): Query<PathQuery>,
 ) -> ApiResult<String> {
     check_auth(&headers, &state.api_token)?;
-    let bytes = state.aha.download_bytes(&q.path).await.map_err(internal_err)?;
+    let bytes = state
+        .aha
+        .download_bytes(&q.path)
+        .await
+        .map_err(internal_err)?;
     let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
     Ok(Json(format!("data:audio/wav;base64,{encoded}")))
 }
@@ -745,7 +1206,11 @@ async fn mark_tam_message(
     check_auth(&headers, &state.api_token)?;
     let client = Tr064Client::new(state.fritz_config.clone()).map_err(internal_err)?;
     client
-        .mark_tam_message(payload.tam_index, payload.message_index, payload.marked_as_read)
+        .mark_tam_message(
+            payload.tam_index,
+            payload.message_index,
+            payload.marked_as_read,
+        )
         .await
         .map_err(internal_err)?;
     Ok(Json(()))
@@ -793,7 +1258,8 @@ async fn sse_events(
     State(state): State<Arc<ServerState>>,
     headers: HeaderMap,
     Query(q): Query<TokenQuery>,
-) -> Result<Sse<impl tokio_stream::Stream<Item = Result<Event, Infallible>>>, (StatusCode, String)> {
+) -> Result<Sse<impl tokio_stream::Stream<Item = Result<Event, Infallible>>>, (StatusCode, String)>
+{
     check_auth_with_query(&headers, q.token.as_deref(), &state.api_token)?;
     let rx = state.events_tx.subscribe();
     let stream = BroadcastStream::new(rx).filter_map(|msg| match msg {
@@ -963,7 +1429,9 @@ fn spawn_pollers(state: Arc<ServerState>) {
                         let disc = CallMonitorStatus {
                             connected: false,
                             host: host.clone(),
-                            last_error: Some("CallMonitor-Verbindung getrennt. Verbinde neu...".into()),
+                            last_error: Some(
+                                "Call monitor connection lost. Reconnecting...".into(),
+                            ),
                         };
                         *st.callmonitor_status.write().await = disc.clone();
                         if let Ok(json) = serde_json::to_string(&disc) {
@@ -978,7 +1446,7 @@ fn spawn_pollers(state: Arc<ServerState>) {
                             connected: false,
                             host: host.clone(),
                             last_error: Some(format!(
-                                "Port 1012 nicht erreichbar ({err}). Falls noch nicht aktiv: #96*5* am Telefon wählen."
+                                "Port 1012 is unreachable ({err}). If call monitoring is not enabled yet, dial #96*5* on a connected phone."
                             )),
                         };
                         *st.callmonitor_status.write().await = next;
@@ -988,7 +1456,7 @@ fn spawn_pollers(state: Arc<ServerState>) {
                             connected: false,
                             host: host.clone(),
                             last_error: Some(
-                                "Zeitüberschreitung bei Port 1012. Falls noch nicht aktiv: #96*5* am Telefon wählen."
+                                "Port 1012 timed out. If call monitoring is not enabled yet, dial #96*5* on a connected phone."
                                     .into(),
                             ),
                         };
@@ -1037,9 +1505,8 @@ async fn main() {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
 
-    let store = Arc::new(
-        ThroughputStore::open(&data_dir).expect("SQLite-Datenbank konnte nicht geöffnet werden"),
-    );
+    let store =
+        Arc::new(ThroughputStore::open(&data_dir).expect("Could not open the SQLite database"));
 
     let fritz_config = FritzConfig {
         host: host.clone(),
@@ -1082,7 +1549,27 @@ async fn main() {
         // Smart Home (central single AHA session)
         .route("/api/smarthome/devices", get(get_smarthome_devices))
         .route("/api/smarthome/switch", post(set_smarthome_switch))
-        .route("/api/smarthome/target-temp", post(set_smarthome_target_temp))
+        .route(
+            "/api/smarthome/target-temp",
+            post(set_smarthome_target_temp),
+        )
+        // DNS filter controls (FRITZ!OS private API)
+        .route("/api/dnsfilter", get(get_dns_filter))
+        .route("/api/dnsfilter/enabled", post(set_dns_filter_enabled))
+        .route(
+            "/api/dnsfilter/auto-update",
+            post(set_dns_filter_auto_update),
+        )
+        .route("/api/dnsfilter/domains", post(upsert_dns_filter_domain))
+        .route(
+            "/api/dnsfilter/domains/remove",
+            post(remove_dns_filter_domain),
+        )
+        // DNS filter list management (in-app, FRITZ!OS private API)
+        .route("/api/dnsfilter/lists", post(create_dns_filter_list))
+        .route("/api/dnsfilter/lists/update", post(update_dns_filter_list))
+        .route("/api/dnsfilter/lists/enabled", post(set_dns_filter_list_enabled))
+        .route("/api/dnsfilter/lists/remove", post(remove_dns_filter_list))
         // Internet & Throughput & DSL
         .route("/api/internet/status", get(get_internet_status))
         .route("/api/internet/reconnect", post(reconnect_internet))
@@ -1105,7 +1592,10 @@ async fn main() {
         .route("/api/telephony/tam/mark", post(mark_tam_message))
         .route("/api/telephony/tam/delete", post(delete_tam_message))
         .route("/api/telephony/block", post(block_phone_number))
-        .route("/api/telephony/callmonitor/status", get(get_callmonitor_status))
+        .route(
+            "/api/telephony/callmonitor/status",
+            get(get_callmonitor_status),
+        )
         .with_state(state);
 
     // Serve built Vue WebUI if present
@@ -1118,23 +1608,23 @@ async fn main() {
     };
 
     if let Some(dir) = resolved_web_dir {
-        println!("WebUI aktiv aus: {}", dir.display());
+        println!("Serving WebUI from: {}", dir.display());
         let index_file = dir.join("index.html");
         app = app.fallback_service(ServeDir::new(dir).fallback(ServeFile::new(index_file)));
     }
 
     let addr: SocketAddr = bind_addr
         .parse()
-        .expect("BIND_ADDR muss ein gültiges Socket-Format haben (z. B. 0.0.0.0:8787)");
-    println!("FritzBoxApp Server läuft auf http://{addr}");
+        .expect("BIND_ADDR must be a valid socket address (for example, 0.0.0.0:8787)");
+    println!("FritzBoxApp server running at http://{addr}");
 
     let listener = tokio::net::TcpListener::bind(addr)
         .await
-        .expect("Port konnte nicht gebunden werden");
+        .expect("Could not bind the port");
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await
-        .expect("HTTP-Server-Fehler");
+        .expect("HTTP server error");
 
     // Cleanly log out the shared AHA session on exit.
     aha.logout().await;

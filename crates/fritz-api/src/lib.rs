@@ -4,6 +4,7 @@ pub mod digest;
 pub mod error;
 pub mod hosts;
 pub mod internet;
+mod response;
 pub mod system;
 pub mod telephony;
 pub mod tr064;
@@ -11,7 +12,7 @@ pub mod wlan;
 
 use serde::{Deserialize, Serialize};
 
-pub use aha::SmartHomeDevice;
+pub use aha::{DnsFilterSnapshot, SmartHomeDevice};
 pub use callmonitor::{CallMonitorEvent, CallMonitorEventKind};
 pub use error::{FritzError, Result};
 pub use hosts::NetworkHost;

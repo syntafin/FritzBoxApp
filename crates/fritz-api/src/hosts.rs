@@ -89,14 +89,13 @@ impl Tr064Client {
         let ip = ip_address.trim();
         if ip.is_empty() {
             return Err(FritzError::InvalidConfig(
-                "IP-Adresse darf nicht leer sein.".into(),
+                "IP address cannot be empty.".into(),
             ));
         }
 
         let flag = if disallow { 1 } else { 0 };
-        let args = format!(
-            "<NewIPv4Address>{ip}</NewIPv4Address><NewDisallow>{flag}</NewDisallow>"
-        );
+        let args =
+            format!("<NewIPv4Address>{ip}</NewIPv4Address><NewDisallow>{flag}</NewDisallow>");
         self.soap_call(
             "/upnp/control/x_hostfilter",
             "urn:dslforum-org:service:X_AVM-DE_HostFilter:1",
@@ -113,7 +112,7 @@ impl Tr064Client {
         let mac = mac_address.trim();
         if mac.is_empty() {
             return Err(FritzError::InvalidConfig(
-                "MAC-Adresse darf nicht leer sein.".into(),
+                "MAC address cannot be empty.".into(),
             ));
         }
 
@@ -132,7 +131,7 @@ impl Tr064Client {
 
 fn parse_host_list_path(xml: &str) -> Result<String> {
     let doc = roxmltree::Document::parse(xml)
-        .map_err(|e| FritzError::Xml(format!("HostListPath-XML ungültig: {e}")))?;
+        .map_err(|e| FritzError::Xml(format!("Invalid HostListPath XML: {e}")))?;
 
     doc.descendants()
         .find(|n| n.has_tag_name("NewX_AVM-DE_HostListPath"))
@@ -140,13 +139,13 @@ fn parse_host_list_path(xml: &str) -> Result<String> {
         .map(|t| t.trim().to_string())
         .filter(|t| !t.is_empty())
         .ok_or_else(|| {
-            FritzError::Xml("Feld NewX_AVM-DE_HostListPath fehlt in der Antwort.".into())
+            FritzError::Xml("NewX_AVM-DE_HostListPath is missing from the response.".into())
         })
 }
 
 fn parse_host_list_xml(xml: &str) -> Result<Vec<NetworkHost>> {
     let doc = roxmltree::Document::parse(xml)
-        .map_err(|e| FritzError::Xml(format!("Host-Liste-XML ungültig: {e}")))?;
+        .map_err(|e| FritzError::Xml(format!("Invalid host list XML: {e}")))?;
 
     let mut hosts = Vec::new();
     for item in doc.descendants().filter(|n| n.has_tag_name("Item")) {
@@ -181,7 +180,7 @@ fn parse_host_list_xml(xml: &str) -> Result<Vec<NetworkHost>> {
             mac_address,
             active,
             interface_type: if interface_type.is_empty() {
-                "Unbekannt".into()
+                "Unknown".into()
             } else {
                 interface_type
             },
@@ -200,7 +199,7 @@ fn parse_host_list_xml(xml: &str) -> Result<Vec<NetworkHost>> {
 
 fn parse_mesh_list_path(xml: &str) -> Result<String> {
     let doc = roxmltree::Document::parse(xml)
-        .map_err(|e| FritzError::Xml(format!("MeshListPath-XML ungültig: {e}")))?;
+        .map_err(|e| FritzError::Xml(format!("Invalid MeshListPath XML: {e}")))?;
 
     doc.descendants()
         .find(|n| n.has_tag_name("NewX_AVM-DE_MeshListPath"))
@@ -208,7 +207,7 @@ fn parse_mesh_list_path(xml: &str) -> Result<String> {
         .map(|t| t.trim().to_string())
         .filter(|t| !t.is_empty())
         .ok_or_else(|| {
-            FritzError::Xml("Feld NewX_AVM-DE_MeshListPath fehlt in der Antwort.".into())
+            FritzError::Xml("NewX_AVM-DE_MeshListPath is missing from the response.".into())
         })
 }
 
@@ -218,7 +217,11 @@ fn infer_wifi_band(iface_name: &str, opmode: &str) -> Option<String> {
         Some("6 GHz".into())
     } else if combined.contains("5ghz") || combined.contains("5 ghz") || combined.contains("5g") {
         Some("5 GHz".into())
-    } else if combined.contains("2.4") || combined.contains("2,4") || combined.contains("24ghz") || combined.contains("2g") {
+    } else if combined.contains("2.4")
+        || combined.contains("2,4")
+        || combined.contains("24ghz")
+        || combined.contains("2g")
+    {
         Some("2,4 GHz".into())
     } else {
         None
@@ -227,7 +230,7 @@ fn infer_wifi_band(iface_name: &str, opmode: &str) -> Option<String> {
 
 fn parse_mesh_topology_json(json_str: &str) -> Result<HashMap<String, MeshClientInfo>> {
     let root: Value = serde_json::from_str(json_str)
-        .map_err(|e| FritzError::Xml(format!("Mesh-JSON ungültig: {e}")))?;
+        .map_err(|e| FritzError::Xml(format!("Invalid mesh JSON: {e}")))?;
 
     let Some(nodes) = root.get("nodes").and_then(|v| v.as_array()) else {
         return Ok(HashMap::new());
@@ -303,8 +306,14 @@ fn parse_mesh_topology_json(json_str: &str) -> Result<HashMap<String, MeshClient
                     continue;
                 }
 
-                let n1 = link.get("node_1_uid").and_then(|v| v.as_str()).unwrap_or("");
-                let n2 = link.get("node_2_uid").and_then(|v| v.as_str()).unwrap_or("");
+                let n1 = link
+                    .get("node_1_uid")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let n2 = link
+                    .get("node_2_uid")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
                 let if1 = link
                     .get("node_interface_1_uid")
                     .and_then(|v| v.as_str())
@@ -314,11 +323,8 @@ fn parse_mesh_topology_json(json_str: &str) -> Result<HashMap<String, MeshClient
                     .and_then(|v| v.as_str())
                     .unwrap_or("");
 
-                let (peer_node_uid, peer_iface_uid) = if n1 == my_uid {
-                    (n2, if2)
-                } else {
-                    (n1, if1)
-                };
+                let (peer_node_uid, peer_iface_uid) =
+                    if n1 == my_uid { (n2, if2) } else { (n1, if1) };
 
                 if let Some(parent) = node_names.get(peer_node_uid) {
                     info.parent_name = Some(parent.clone());
@@ -330,8 +336,14 @@ fn parse_mesh_topology_json(json_str: &str) -> Result<HashMap<String, MeshClient
                     }
                 }
 
-                let rx_kbps = link.get("cur_data_rate_rx").and_then(|v| v.as_u64()).unwrap_or(0);
-                let tx_kbps = link.get("cur_data_rate_tx").and_then(|v| v.as_u64()).unwrap_or(0);
+                let rx_kbps = link
+                    .get("cur_data_rate_rx")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
+                let tx_kbps = link
+                    .get("cur_data_rate_tx")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
                 if rx_kbps > 0 {
                     info.rx_speed_mbps = Some((rx_kbps / 1000).max(1) as u32);
                 }

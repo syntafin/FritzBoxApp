@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       draft:
-        description: "Release als Entwurf (Draft) anlegen statt direkt veröffentlichen"
+        description: "Create the release as a draft instead of publishing it immediately"
         type: boolean
         default: false
 
@@ -61,6 +61,6 @@ jobs:
         with:
           tagName: v__VERSION__
           releaseName: "FritzBoxApp v__VERSION__"
-          releaseBody: "Automatisch erzeugter Release-Build für Windows (NSIS/MSI Installer inkl. signierter Auto-Updater-Dateien und `latest.json`)."
+          releaseBody: "Automatically generated Windows release (NSIS/MSI installers, signed updater files, and `latest.json`)."
           releaseDraft: ${{ inputs.draft || false }}
           prerelease: false

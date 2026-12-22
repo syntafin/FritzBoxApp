@@ -13,6 +13,7 @@ edition = "2021"
 
 [workspace.dependencies]
 base64 = "0.22"
+encoding_rs = "0.8"
 hex = "0.4"
 md-5 = "0.10"
 pbkdf2 = "0.12"

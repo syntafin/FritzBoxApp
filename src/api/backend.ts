@@ -55,7 +55,7 @@ export async function checkWebAuth(): Promise<WebHealthStatus> {
         authRequired: true,
         fritzHost: "",
         version: "",
-        error: token ? "API-Token wurde vom Server abgelehnt." : undefined,
+        error: token ? "The server rejected the API token." : undefined,
       };
     }
     if (!resp.ok) {
@@ -80,7 +80,7 @@ export async function checkWebAuth(): Promise<WebHealthStatus> {
       authRequired: false,
       fritzHost: "",
       version: "",
-      error: `Server nicht erreichbar: ${String(err)}`,
+      error: `The server is unreachable: ${String(err)}`,
     };
   }
 }
@@ -106,7 +106,7 @@ async function webFetch<T>(
 
   if (resp.status === 401) {
     window.dispatchEvent(new CustomEvent("fritz-web-unauthorized"));
-    throw new Error("Sitzung abgelaufen oder API-Token ungültig.");
+    throw new Error("Session expired or API token is invalid.");
   }
 
   const text = await resp.text();
@@ -171,6 +171,48 @@ export async function callBackend<T>(
       return webFetch<T>("/api/system/log");
     case "get_smart_home_devices":
       return webFetch<T>("/api/smarthome/devices");
+    case "get_dns_filter":
+      return webFetch<T>("/api/dnsfilter");
+    case "set_dns_filter_enabled":
+      return webFetch<T>("/api/dnsfilter/enabled", {
+        method: "POST",
+        body: { enabled: a.enabled },
+      });
+    case "set_dns_filter_auto_update":
+      return webFetch<T>("/api/dnsfilter/auto-update", {
+        method: "POST",
+        body: { enabled: a.enabled, intervalSeconds: a.intervalSeconds },
+      });
+    case "upsert_dns_filter_domain":
+      return webFetch<T>("/api/dnsfilter/domains", {
+        method: "POST",
+        body: { domain: a.domain, action: a.action, comment: a.comment },
+      });
+    case "remove_dns_filter_domain":
+      return webFetch<T>("/api/dnsfilter/domains/remove", {
+        method: "POST",
+        body: { uid: a.uid },
+      });
+    case "create_dns_filter_list":
+      return webFetch<T>("/api/dnsfilter/lists", {
+        method: "POST",
+        body: { name: a.name, url: a.url },
+      });
+    case "update_dns_filter_list":
+      return webFetch<T>("/api/dnsfilter/lists/update", {
+        method: "POST",
+        body: { uid: a.uid, name: a.name, url: a.url },
+      });
+    case "set_dns_filter_list_enabled":
+      return webFetch<T>("/api/dnsfilter/lists/enabled", {
+        method: "POST",
+        body: { uid: a.uid, enabled: a.enabled },
+      });
+    case "remove_dns_filter_list":
+      return webFetch<T>("/api/dnsfilter/lists/remove", {
+        method: "POST",
+        body: { uid: a.uid },
+      });
     case "set_smart_home_switch":
       return webFetch<T>("/api/smarthome/switch", {
         method: "POST",
@@ -235,14 +277,14 @@ export async function callBackend<T>(
     case "dial_number": {
       const target = sanitizeTelNumber(String(a.number || ""));
       if (!target) {
-        throw new Error("Ungültige Rufnummer.");
+        throw new Error("Invalid phone number.");
       }
       const scheme = target.includes("@") ? "sip" : "tel";
       window.location.href = `${scheme}:${target}`;
-      return `${scheme}:${target} an Telefon-/SIP-App übergeben.` as T;
+      return `Sent ${scheme}:${target} to the phone/SIP app.` as T;
     }
     default:
-      throw new Error(`Befehl "${cmd}" ist im WebUI nicht verfügbar.`);
+      throw new Error(`Command "${cmd}" is not available in the web UI.`);
   }
 }
 

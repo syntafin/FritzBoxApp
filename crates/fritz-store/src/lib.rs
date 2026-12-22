@@ -19,13 +19,13 @@ pub use history::{
 
 #[derive(Debug, Error)]
 pub enum StoreError {
-    #[error("Dateisystem-Fehler: {0}")]
+    #[error("Filesystem error: {0}")]
     Io(#[from] std::io::Error),
 
-    #[error("JSON-Fehler: {0}")]
+    #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),
 
-    #[error("Datenbank-Fehler: {0}")]
+    #[error("Database error: {0}")]
     Sqlite(#[from] rusqlite::Error),
 }
 
@@ -43,12 +43,48 @@ fn default_dialer_scheme() -> String {
     "tel".into()
 }
 
+/// Recurring FRITZ!Box reboot settings for the desktop app.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RouterRestartSchedule {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_router_restart_interval_hours")]
+    pub interval_hours: u64,
+    #[serde(default)]
+    pub next_restart_at_unix: Option<i64>,
+    #[serde(default)]
+    pub last_attempt_at_unix: Option<i64>,
+    #[serde(default)]
+    pub last_success_at_unix: Option<i64>,
+    #[serde(default)]
+    pub last_error: Option<String>,
+}
+
+fn default_router_restart_interval_hours() -> u64 {
+    168
+}
+
+impl Default for RouterRestartSchedule {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            interval_hours: default_router_restart_interval_hours(),
+            next_restart_at_unix: None,
+            last_attempt_at_unix: None,
+            last_success_at_unix: None,
+            last_error: None,
+        }
+    }
+}
+
 /// Non-sensitive connection & app settings stored on disk (password lives in OS keyring).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionSettings {
     pub host: String,
     pub username: String,
+    #[serde(default = "default_true")]
     pub use_https: bool,
     pub accept_invalid_certs: bool,
     #[serde(default = "default_true")]
@@ -68,6 +104,8 @@ pub struct ConnectionSettings {
     #[serde(default)]
     pub dialer_exe_path: String,
     #[serde(default)]
+    pub router_restart_schedule: RouterRestartSchedule,
+    #[serde(default)]
     pub start_as_admin: bool,
 }
 
@@ -76,7 +114,7 @@ impl Default for ConnectionSettings {
         Self {
             host: "fritz.box".into(),
             username: String::new(),
-            use_https: false,
+            use_https: true,
             accept_invalid_certs: true,
             minimize_to_tray: true,
             desktop_notifications: true,
@@ -86,6 +124,7 @@ impl Default for ConnectionSettings {
             dialer_mode: default_dialer_mode(),
             dialer_scheme: default_dialer_scheme(),
             dialer_exe_path: String::new(),
+            router_restart_schedule: RouterRestartSchedule::default(),
             start_as_admin: false,
         }
     }

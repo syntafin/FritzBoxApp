@@ -69,28 +69,29 @@ function refreshAll() {
   <div>
     <header class="view-header">
       <div>
-        <h1>Heimnetz & WLAN</h1>
+        <h1>Home network & Wi-Fi</h1>
         <p class="tabular">
-          {{ fritz.activeHostCount }} aktiv von {{ fritz.hosts.length }} bekannten Geräten.
+          {{ fritz.activeHostCount }} active out of {{ fritz.hosts.length }} known
+          device{{ fritz.hosts.length === 1 ? "" : "s" }}.
         </p>
       </div>
       <button type="button" :disabled="fritz.hostsLoading || fritz.wlanLoading" @click="refreshAll">
-        {{ fritz.hostsLoading ? "Lädt..." : "Aktualisieren" }}
+        {{ fritz.hostsLoading ? "Loading..." : "Refresh" }}
       </button>
     </header>
 
-    <!-- All WLAN Networks (Regular + Guest) -->
+    <!-- All Wi-Fi networks (Regular + Guest) -->
     <section class="panel" aria-labelledby="wlan-heading">
       <div class="panel-header">
-        <h2 id="wlan-heading">WLAN & Gäste-WLAN</h2>
+        <h2 id="wlan-heading">Wi-Fi & guest Wi-Fi</h2>
       </div>
 
       <div v-if="fritz.wlanError" class="notice error" role="alert">
-        WLAN-Daten konnten nicht abgefragt werden: {{ fritz.wlanError }}
+        Could not retrieve Wi-Fi information: {{ fritz.wlanError }}
       </div>
 
       <p v-else-if="fritz.wlanLoading && fritz.wlanNetworks.length === 0" class="empty-state" role="status">
-        WLAN-Konfiguration wird von der FRITZ!Box geladen...
+        Loading Wi-Fi settings from the FRITZ!Box...
       </p>
 
       <div v-else class="smart-grid">
@@ -104,17 +105,17 @@ function refreshAll() {
               <h2>{{ wlan.info.label }}</h2>
               <p class="smart-product">
                 {{ wlan.info.ssid }}
-                <template v-if="wlan.info.channel"> · Kanal {{ wlan.info.channel }}</template>
+                <template v-if="wlan.info.channel"> · Channel {{ wlan.info.channel }}</template>
               </p>
             </div>
             <span class="status-tag" :class="wlan.info.enabled ? 'ok' : 'neutral'">
-              {{ wlan.info.enabled ? "Aktiv" : "Aus" }}
+              {{ wlan.info.enabled ? "Active" : "Off" }}
             </span>
           </div>
 
           <dl class="smart-metrics">
             <div v-if="wlan.info.passphrase" class="smart-metric-item">
-              <dt>Schlüssel</dt>
+              <dt>Password</dt>
               <dd class="tabular">
                 {{
                   revealedPassphrases[wlan.info.serviceIndex]
@@ -128,10 +129,10 @@ function refreshAll() {
           <div
             v-if="wlan.info.enabled && wlan.qrSvg && revealedQr[wlan.info.serviceIndex]"
             class="qr-box"
-            :aria-label="`QR-Code für ${wlan.info.label}`"
+            :aria-label="`QR code for ${wlan.info.label}`"
           >
             <div class="qr-svg" v-html="wlan.qrSvg"></div>
-            <span class="field-hint">Mit Handykamera scannen</span>
+            <span class="field-hint">Scan with your phone camera</span>
           </div>
 
           <div class="actions">
@@ -143,10 +144,10 @@ function refreshAll() {
               @click="fritz.toggleWlan(wlan.info.serviceIndex, !wlan.info.enabled)"
             >
               <template v-if="fritz.wlanSwitchingIndex === wlan.info.serviceIndex">
-                Schaltet...
+                Switching...
               </template>
               <template v-else>
-                {{ wlan.info.enabled ? "Ausschalten" : "Einschalten" }}
+                {{ wlan.info.enabled ? "Turn off" : "Turn on" }}
               </template>
             </button>
 
@@ -159,7 +160,7 @@ function refreshAll() {
                   !revealedPassphrases[wlan.info.serviceIndex]
               "
             >
-              {{ revealedPassphrases[wlan.info.serviceIndex] ? "Schlüssel verbergen" : "Schlüssel" }}
+              {{ revealedPassphrases[wlan.info.serviceIndex] ? "Hide password" : "Password" }}
             </button>
 
             <button
@@ -168,7 +169,7 @@ function refreshAll() {
               class="small"
               @click="revealedQr[wlan.info.serviceIndex] = !revealedQr[wlan.info.serviceIndex]"
             >
-              {{ revealedQr[wlan.info.serviceIndex] ? "QR verbergen" : "QR-Code" }}
+              {{ revealedQr[wlan.info.serviceIndex] ? "Hide QR code" : "QR code" }}
             </button>
           </div>
         </article>
@@ -176,10 +177,10 @@ function refreshAll() {
     </section>
 
     <div v-if="fritz.hostsError" class="notice error" role="alert">
-      <div>Geräteliste konnte nicht geladen werden: {{ fritz.hostsError }}</div>
+      <div>Could not load device list: {{ fritz.hostsError }}</div>
       <div class="notice-actions">
         <button type="button" class="small" @click="emit('open-connection')">
-          Verbindung prüfen
+          Check connection
         </button>
       </div>
     </div>
@@ -194,38 +195,38 @@ function refreshAll() {
     </div>
 
     <section class="panel" aria-labelledby="hosts-heading">
-      <h2 id="hosts-heading">Bekannte Netzwerkgeräte</h2>
+      <h2 id="hosts-heading">Known network devices</h2>
       <div class="toolbar">
         <input
           v-model="searchQuery"
           type="search"
-          aria-label="Geräte durchsuchen"
-          placeholder="Nach Name, IP, MAC oder Verbindung filtern..."
+          aria-label="Search devices"
+          placeholder="Filter by name, IP, MAC, or connection..."
         />
         <label class="checkbox-row">
           <input v-model="onlyActive" type="checkbox" />
-          <span>Nur aktive Geräte anzeigen</span>
+          <span>Show active devices only</span>
         </label>
       </div>
 
       <p v-if="fritz.hostsLoading && fritz.hosts.length === 0" class="empty-state" role="status">
-        Netzwerkgeräte werden von der FRITZ!Box abgerufen...
+        Loading network devices from the FRITZ!Box...
       </p>
 
       <p v-else-if="filteredHosts.length === 0" class="empty-state">
-        Keine Geräte passend zum aktuellen Filter gefunden.
+        No devices match this filter.
       </p>
 
       <div v-else class="table-wrap">
         <table class="data-table">
           <thead>
             <tr>
-              <th>Gerät</th>
+              <th>Device</th>
               <th>Status</th>
-              <th>IP-Adresse</th>
-              <th>Verbindung & Mesh</th>
-              <th>MAC / Online-Zeit</th>
-              <th>Aktionen</th>
+              <th>IP address</th>
+              <th>Connection & mesh</th>
+              <th>MAC / online time</th>
+              <th>Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -233,18 +234,18 @@ function refreshAll() {
               <td>
                 <strong>{{ host.name }}</strong>
                 <span v-if="host.isGuest" class="status-tag neutral" style="margin-left: 0.4rem">
-                  Gast
+                  Guest
                 </span>
                 <span v-if="host.disallowed" class="status-tag error" style="margin-left: 0.4rem">
-                  Gesperrt
+                  Blocked
                 </span>
               </td>
               <td>
                 <span class="status-tag" :class="host.active ? 'ok' : 'neutral'">
-                  {{ host.active ? "Aktiv" : "Inaktiv" }}
+                  {{ host.active ? "Active" : "Inactive" }}
                 </span>
               </td>
-              <td class="tabular">{{ host.ipAddress || "Keine IP" }}</td>
+              <td class="tabular">{{ host.ipAddress || "No IP address" }}</td>
               <td class="tabular">
                 <div>
                   {{ formatInterfaceLabel(host.interfaceType) }}
@@ -263,9 +264,9 @@ function refreshAll() {
                 </div>
               </td>
               <td class="tabular">
-                <div>{{ host.macAddress || "Nicht gemeldet" }}</div>
+                <div>{{ host.macAddress || "Not reported" }}</div>
                 <div v-if="onlineTimeLabel(host.macAddress)" class="field-hint">
-                  Erfasst: {{ onlineTimeLabel(host.macAddress) }}
+                  Online time: {{ onlineTimeLabel(host.macAddress) }}
                 </div>
               </td>
               <td>
@@ -286,7 +287,7 @@ function refreshAll() {
                     :disabled="fritz.hostActionIp === host.ipAddress"
                     @click="fritz.toggleHostWanAccess(host.ipAddress, !host.disallowed, host.name)"
                   >
-                    {{ host.disallowed ? "Freigeben" : "Sperren" }}
+                    {{ host.disallowed ? "Unblock" : "Block" }}
                   </button>
                 </div>
               </td>

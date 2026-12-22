@@ -22,9 +22,7 @@ impl DigestChallenge {
             .strip_prefix("Digest")
             .or_else(|| header.trim().strip_prefix("digest"))
             .ok_or_else(|| {
-                FritzError::AuthFailed(format!(
-                    "Erwarteter Digest-Header nicht gefunden: {header}"
-                ))
+                FritzError::AuthFailed(format!("Expected Digest header was not found: {header}"))
             })?
             .trim();
 
@@ -67,7 +65,7 @@ impl DigestChallenge {
         let use_md5 = algo_upper == "MD5";
         if !use_md5 && !use_sha256 {
             return Err(FritzError::AuthFailed(format!(
-                "Nicht unterstützter Digest-Algorithmus: {}",
+                "Unsupported Digest algorithm: {}",
                 self.algorithm
             )));
         }
@@ -88,11 +86,10 @@ impl DigestChallenge {
         let ha2 = hash(&format!("{method}:{uri}"));
         let nc_str = format!("{nc:08x}");
 
-        let selected_qop = self.qop.as_deref().and_then(|q| {
-            q.split(',')
-                .map(str::trim)
-                .find(|part| *part == "auth")
-        });
+        let selected_qop = self
+            .qop
+            .as_deref()
+            .and_then(|q| q.split(',').map(str::trim).find(|part| *part == "auth"));
 
         let response = if let Some(qop) = selected_qop {
             hash(&format!(

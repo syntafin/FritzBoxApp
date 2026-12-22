@@ -287,13 +287,13 @@ export const useFritzStore = defineStore("fritz", {
         this.wolStatus = {
           mac: macAddress,
           ok: true,
-          message: `Wake-on-LAN-Signal an ${name} (${macAddress}) gesendet.`,
+          message: `Wake-on-LAN packet sent to ${name} (${macAddress}).`,
         };
       } catch (err) {
         this.wolStatus = {
           mac: macAddress,
           ok: false,
-          message: `Wake-on-LAN fehlgeschlagen: ${String(err)}`,
+          message: `Wake-on-LAN failed: ${String(err)}`,
         };
       }
     },
@@ -319,14 +319,14 @@ export const useFritzStore = defineStore("fritz", {
           mac: ipAddress,
           ok: true,
           message: disallow
-            ? `Internetzugang für ${name} (${ipAddress}) wurde gesperrt.`
-            : `Internetzugang für ${name} (${ipAddress}) wurde wieder freigegeben.`,
+            ? `Internet access for ${name} (${ipAddress}) was blocked.`
+            : `Internet access for ${name} (${ipAddress}) was unblocked.`,
         };
       } catch (err) {
         this.wolStatus = {
           mac: ipAddress,
           ok: false,
-          message: `Internetsperre fehlgeschlagen: ${String(err)}`,
+          message: `Internet access block failed: ${String(err)}`,
         };
       } finally {
         this.hostActionIp = null;
@@ -340,7 +340,7 @@ export const useFritzStore = defineStore("fritz", {
         await callBackend("reconnect_internet");
         this.reconnectMessage = {
           ok: true,
-          text: "Reconnect ausgelöst. Die FRITZ!Box baut die Verbindung neu auf...",
+          text: "Reconnect started. The FRITZ!Box is reconnecting...",
         };
         setTimeout(() => {
           this.fetchInternet();
@@ -348,7 +348,7 @@ export const useFritzStore = defineStore("fritz", {
       } catch (err) {
         this.reconnectMessage = {
           ok: false,
-          text: `Reconnect fehlgeschlagen: ${String(err)}`,
+          text: `Reconnect failed: ${String(err)}`,
         };
       } finally {
         this.reconnectBusy = false;
@@ -453,7 +453,7 @@ export const useFritzStore = defineStore("fritz", {
           device.targetTempCelsius = effective >= 8.0 ? effective : null;
         }
       } catch (err) {
-        this.smartError = `Solltemperatur konnte nicht gesetzt werden: ${String(err)}`;
+        this.smartError = `Could not set target temperature: ${String(err)}`;
       } finally {
         this.switchingAin = null;
       }

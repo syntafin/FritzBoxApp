@@ -55,7 +55,7 @@ export const useConnectionStore = defineStore("connection", {
     host: "fritz.box",
     username: "",
     password: "",
-    useHttps: false,
+    useHttps: true,
     acceptInvalidCerts: true,
     minimizeToTray: true,
     desktopNotifications: true,
@@ -92,7 +92,7 @@ export const useConnectionStore = defineStore("connection", {
         const loaded = await invoke<LoadedSettings>("load_connection_settings");
         this.host = loaded.host;
         this.username = loaded.username;
-        this.useHttps = loaded.useHttps;
+        this.useHttps = loaded.useHttps ?? true;
         this.acceptInvalidCerts = loaded.acceptInvalidCerts;
         this.minimizeToTray = loaded.minimizeToTray;
         this.desktopNotifications = loaded.desktopNotifications;
@@ -144,7 +144,7 @@ export const useConnectionStore = defineStore("connection", {
         });
         this.host = saved.host;
         this.username = saved.username;
-        this.useHttps = saved.useHttps;
+        this.useHttps = saved.useHttps ?? true;
         this.acceptInvalidCerts = saved.acceptInvalidCerts;
         this.minimizeToTray = saved.minimizeToTray;
         this.desktopNotifications = saved.desktopNotifications;
@@ -160,7 +160,7 @@ export const useConnectionStore = defineStore("connection", {
         this.startAsAdmin = Boolean(saved.startAsAdmin);
         this.hasStoredPassword = saved.hasStoredPassword;
         this.password = "";
-        this.saveMessage = "Verbindungsdaten gespeichert (Passwort im Windows-Tresor).";
+        this.saveMessage = "Connection settings saved (password stored in Windows Credential Manager).";
       } catch (err) {
         this.errorMessage = String(err);
       } finally {
@@ -175,7 +175,7 @@ export const useConnectionStore = defineStore("connection", {
         await invoke("clear_stored_password");
         this.hasStoredPassword = false;
         this.password = "";
-        this.saveMessage = "Gespeichertes Passwort aus dem Windows-Tresor entfernt.";
+        this.saveMessage = "Saved password removed from Windows Credential Manager.";
       } catch (err) {
         this.errorMessage = String(err);
       }
@@ -209,7 +209,7 @@ export const useConnectionStore = defineStore("connection", {
       this.saveMessage = null;
       try {
         await invoke("send_test_notification");
-        this.saveMessage = "Test-Benachrichtigung an Windows gesendet.";
+        this.saveMessage = "Test notification sent to Windows.";
       } catch (err) {
         this.errorMessage = String(err);
       }
@@ -223,8 +223,8 @@ export const useConnectionStore = defineStore("connection", {
           enabled,
         });
         this.saveMessage = this.autostartEnabled
-          ? "Windows-Autostart aktiviert."
-          : "Windows-Autostart deaktiviert.";
+          ? "Windows startup enabled."
+          : "Windows startup disabled.";
       } catch (err) {
         this.errorMessage = String(err);
       } finally {

@@ -2,11 +2,14 @@ use std::time::Duration;
 
 use md5::{Digest as _, Md5};
 use pbkdf2::pbkdf2_hmac;
+use reqwest::Method;
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use sha2::Sha256;
 
 use crate::error::{FritzError, Result};
+use crate::response::{read_body_bytes, read_body_text};
 use crate::FritzConfig;
 
 const INVALID_SID: &str = "0000000000000000";
@@ -32,6 +35,13 @@ pub struct SmartHomeDevice {
     pub battery_low: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DnsFilterSnapshot {
+    pub settings: Value,
+    pub domains: Vec<Value>,
+}
+
 pub struct AhaClient {
     config: FritzConfig,
     http: Client,
@@ -48,7 +58,7 @@ impl AhaClient {
     pub fn new(config: FritzConfig) -> Result<Self> {
         if config.normalized_host().is_empty() {
             return Err(FritzError::InvalidConfig(
-                "FRITZ!Box-Adresse darf nicht leer sein.".into(),
+                "FRITZ!Box address cannot be empty.".into(),
             ));
         }
 
@@ -74,7 +84,7 @@ impl AhaClient {
 
     pub async fn login(&self) -> Result<(String, String)> {
         let url = format!("{}/login_sid.lua?version=2", self.config.aha_base_url());
-        let initial_xml = self.http.get(&url).send().await?.text().await?;
+        let initial_xml = read_body_text(self.http.get(&url).send().await?).await?;
         let info = parse_session_info(&initial_xml)?;
 
         if info.block_time > 0 {
@@ -82,7 +92,13 @@ impl AhaClient {
         }
 
         if info.sid != INVALID_SID {
-            return Ok((info.sid, "Keine Anmeldung erforderlich".into()));
+            return Ok((info.sid, "No sign-in required".into()));
+        }
+
+        if self.config.username.trim().is_empty() {
+            return Err(FritzError::InvalidConfig(
+                "A FRITZ!Box username is required to sign in on this router.".into(),
+            ));
         }
 
         let (response_value, mode_label) =
@@ -96,9 +112,8 @@ impl AhaClient {
                 ("response", response_value.as_str()),
             ])
             .send()
-            .await?
-            .text()
             .await?;
+        let post_xml = read_body_text(post_xml).await?;
 
         let auth_info = parse_session_info(&post_xml)?;
         if auth_info.sid == INVALID_SID {
@@ -106,7 +121,7 @@ impl AhaClient {
                 return Err(FritzError::LoginBlocked(auth_info.block_time));
             }
             return Err(FritzError::AuthFailed(
-                "AHA-Login abgelehnt (ungültige Zugangsdaten oder fehlende Smart-Home-Berechtigung)."
+                "AHA sign-in was rejected (invalid credentials or missing Smart Home permission)."
                     .into(),
             ));
         }
@@ -123,6 +138,250 @@ impl AhaClient {
         Ok(())
     }
 
+    /// Reads the FRITZ!OS DNS filter settings through its private web API.
+    /// This API is not part of TR-064 and may change between FRITZ!OS releases.
+    pub async fn get_dns_filter_with_sid(&self, sid: &str) -> Result<Value> {
+        self.dns_filter_request_with_sid(sid, Method::GET, "", None)
+            .await
+    }
+
+    pub async fn set_dns_filter_enabled_with_sid(&self, sid: &str, enabled: bool) -> Result<()> {
+        self.dns_filter_request_with_sid(sid, Method::PUT, "", Some(json!({ "enabled": enabled })))
+            .await?;
+        Ok(())
+    }
+
+    pub async fn set_dns_filter_auto_update_with_sid(
+        &self,
+        sid: &str,
+        enabled: bool,
+        interval_seconds: u64,
+    ) -> Result<()> {
+        if ![0, 28_800, 86_400, 604_800, 2_592_000].contains(&interval_seconds) {
+            return Err(FritzError::InvalidConfig(
+                "Choose a supported DNS filter update interval.".into(),
+            ));
+        }
+        self.dns_filter_request_with_sid(
+            sid,
+            Method::PUT,
+            "",
+            Some(json!({
+                "automaticUpdate": {
+                    "enabled": enabled,
+                    "interval": interval_seconds,
+                }
+            })),
+        )
+        .await?;
+        Ok(())
+    }
+
+    pub async fn get_dns_filter_domains_with_sid(&self, sid: &str) -> Result<Value> {
+        self.dns_filter_request_with_sid(sid, Method::GET, "/domains", None)
+            .await
+    }
+
+    pub async fn upsert_dns_filter_domain_with_sid(
+        &self,
+        sid: &str,
+        domain: &str,
+        action: &str,
+        comment: &str,
+    ) -> Result<()> {
+        let domain = normalize_dns_domain(domain)?;
+        if action != "allow" && action != "deny" {
+            return Err(FritzError::InvalidConfig(
+                "DNS domain action must be 'allow' or 'deny'.".into(),
+            ));
+        }
+        let comment: String = comment.chars().take(100).collect();
+        let domains = self.get_dns_filter_domains_with_sid(sid).await?;
+        let existing = domains.as_array().and_then(|items| {
+            items.iter().find(|item| {
+                json_string_field(item, "domain")
+                    .is_some_and(|value| value.eq_ignore_ascii_case(&domain))
+            })
+        });
+        let entry = json!({
+            "enabled": true,
+            "action": action,
+            "domain": domain,
+            "comment": comment,
+        });
+
+        if let Some(item) = existing {
+            let uid = json_string_field(item, "UID")
+                .or_else(|| json_string_field(item, "uid"))
+                .ok_or_else(|| FritzError::Xml("DNS domain entry has no UID.".into()))?;
+            validate_dns_uid(&uid)?;
+            self.dns_filter_request_with_sid(
+                sid,
+                Method::PUT,
+                &format!("/domains/{uid}"),
+                Some(entry),
+            )
+            .await?;
+            return Ok(());
+        }
+
+        let created = self
+            .dns_filter_request_with_sid(
+                sid,
+                Method::POST,
+                "/domains",
+                Some(json!({ "domain": domain, "action": action })),
+            )
+            .await?;
+        let uid = created
+            .get("newUids")
+            .and_then(Value::as_array)
+            .and_then(|items| items.first())
+            .and_then(|item| item.get("newUid"))
+            .and_then(json_scalar_string)
+            .ok_or_else(|| FritzError::Xml("FRITZ!Box did not return a DNS domain UID.".into()))?;
+        validate_dns_uid(&uid)?;
+        self.dns_filter_request_with_sid(sid, Method::PUT, &format!("/domains/{uid}"), Some(entry))
+            .await?;
+        Ok(())
+    }
+
+    pub async fn remove_dns_filter_domain_with_sid(&self, sid: &str, uid: &str) -> Result<()> {
+        validate_dns_uid(uid)?;
+        self.dns_filter_request_with_sid(sid, Method::DELETE, &format!("/domains/{uid}"), None)
+            .await?;
+        Ok(())
+    }
+
+    /// Creates a DNS filter list on the FRITZ!Box and returns its UID (e.g. `filterlist3`).
+    /// The box starts fetching the list automatically after creation.
+    pub async fn create_dns_filter_list_with_sid(
+        &self,
+        sid: &str,
+        name: &str,
+        url: &str,
+    ) -> Result<String> {
+        let name = normalize_dns_filter_name(name)?;
+        let url = validate_dns_filter_url(url)?;
+        let created = self
+            .dns_filter_request_with_sid(
+                sid,
+                Method::POST,
+                "/filterlists",
+                Some(json!({ "name": name, "url": url })),
+            )
+            .await?;
+        extract_dns_list_uid(&created)
+    }
+
+    /// Updates the name and source URL of an existing DNS filter list.
+    pub async fn update_dns_filter_list_with_sid(
+        &self,
+        sid: &str,
+        uid: &str,
+        name: &str,
+        url: &str,
+    ) -> Result<()> {
+        validate_dns_uid(uid)?;
+        let name = normalize_dns_filter_name(name)?;
+        let url = validate_dns_filter_url(url)?;
+        self.dns_filter_request_with_sid(
+            sid,
+            Method::PUT,
+            &format!("/filterlists/{uid}"),
+            Some(json!({ "name": name, "url": url })),
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Enables or disables a single DNS filter list.
+    pub async fn set_dns_filter_list_enabled_with_sid(
+        &self,
+        sid: &str,
+        uid: &str,
+        enabled: bool,
+    ) -> Result<()> {
+        validate_dns_uid(uid)?;
+        self.dns_filter_request_with_sid(
+            sid,
+            Method::PUT,
+            &format!("/filterlists/{uid}"),
+            Some(json!({ "enabled": enabled })),
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Removes a DNS filter list from the FRITZ!Box.
+    pub async fn remove_dns_filter_list_with_sid(&self, sid: &str, uid: &str) -> Result<()> {
+        validate_dns_uid(uid)?;
+        self.dns_filter_request_with_sid(sid, Method::DELETE, &format!("/filterlists/{uid}"), None)
+            .await?;
+        Ok(())
+    }
+
+    async fn dns_filter_request_with_sid(
+        &self,
+        sid: &str,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<Value> {
+        for api_prefix in ["api/v0/beta/dnsfilter", "api/v0/dnsfilter"] {
+            let url = format!("{}/{api_prefix}{path}", self.config.aha_base_url());
+            let mut request = self
+                .http
+                .request(method.clone(), &url)
+                .header("Authorization", format!("AVM-SID {sid}"))
+                .header("Cache-Control", "no-cache");
+            if let Some(ref json_body) = body {
+                request = request
+                    .header("Content-Type", "application/json")
+                    .body(json_body.to_string());
+            }
+            let response = request.send().await?;
+            let status = response.status();
+            let response_text = read_body_text(response).await?;
+
+            if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
+                return Err(FritzError::AuthFailed(
+                    "DNS filter access was denied. The FRITZ!Box user needs FRITZ!Box settings permission.".into(),
+                ));
+            }
+            if status == StatusCode::NOT_FOUND {
+                continue;
+            }
+            if status == StatusCode::BAD_REQUEST
+                && serde_json::from_str::<Value>(&response_text)
+                    .ok()
+                    .and_then(|value| value.get("code").and_then(Value::as_i64))
+                    == Some(3001)
+            {
+                return Err(FritzError::AuthFailed(
+                    "The FRITZ!Box session expired. Refresh the DNS filter tab and try again."
+                        .into(),
+                ));
+            }
+            if !status.is_success() {
+                return Err(FritzError::HttpStatus {
+                    status: status.as_u16(),
+                    body: "The FRITZ!Box rejected the DNS filter request.".into(),
+                });
+            }
+            if response_text.trim().is_empty() {
+                return Ok(Value::Null);
+            }
+            return serde_json::from_str(&response_text)
+                .map_err(|error| FritzError::Xml(format!("Invalid DNS filter response: {error}")));
+        }
+
+        Err(FritzError::HttpStatus {
+            status: StatusCode::NOT_FOUND.as_u16(),
+            body: "This FRITZ!OS version does not expose the DNS filter API.".into(),
+        })
+    }
+
     /// Fetches all Smart Home devices using an existing valid SID.
     pub async fn get_devices_with_sid(&self, sid: &str) -> Result<Vec<SmartHomeDevice>> {
         let url = format!(
@@ -131,11 +390,11 @@ impl AhaClient {
         );
         let resp = self.http.get(&url).send().await?;
         let status = resp.status();
-        let body = resp.text().await?;
+        let body = read_body_text(resp).await?;
 
         if status == StatusCode::FORBIDDEN || status == StatusCode::UNAUTHORIZED {
             return Err(FritzError::AuthFailed(
-                "AHA-Sitzung abgelaufen oder fehlende Berechtigung.".into(),
+                "The AHA session expired or the account lacks permission.".into(),
             ));
         }
 
@@ -164,10 +423,14 @@ impl AhaClient {
     ) -> Result<bool> {
         let clean_ain: String = ain.chars().filter(|c| !c.is_whitespace()).collect();
         if clean_ain.is_empty() {
-            return Err(FritzError::InvalidConfig("AIN darf nicht leer sein.".into()));
+            return Err(FritzError::InvalidConfig("AIN cannot be empty.".into()));
         }
 
-        let cmd = if turn_on { "setswitchon" } else { "setswitchoff" };
+        let cmd = if turn_on {
+            "setswitchon"
+        } else {
+            "setswitchoff"
+        };
         let url = format!(
             "{}/webservices/homeautoswitch.lua?switchcmd={cmd}&ain={clean_ain}&sid={sid}",
             self.config.aha_base_url()
@@ -175,11 +438,11 @@ impl AhaClient {
 
         let resp = self.http.get(&url).send().await?;
         let status = resp.status();
-        let body = resp.text().await?;
+        let body = read_body_text(resp).await?;
 
         if status == StatusCode::FORBIDDEN || status == StatusCode::UNAUTHORIZED {
             return Err(FritzError::AuthFailed(
-                "AHA-Sitzung abgelaufen oder fehlende Berechtigung.".into(),
+                "The AHA session expired or the account lacks permission.".into(),
             ));
         }
 
@@ -194,7 +457,7 @@ impl AhaClient {
             "1" => Ok(true),
             "0" => Ok(false),
             other => Err(FritzError::Xml(format!(
-                "Unerwartete Antwort beim Schalten: '{other}'"
+                "Unexpected response when switching the device: '{other}'"
             ))),
         }
     }
@@ -209,7 +472,7 @@ impl AhaClient {
     ) -> Result<f32> {
         let clean_ain: String = ain.chars().filter(|c| !c.is_whitespace()).collect();
         if clean_ain.is_empty() {
-            return Err(FritzError::InvalidConfig("AIN darf nicht leer sein.".into()));
+            return Err(FritzError::InvalidConfig("AIN cannot be empty.".into()));
         }
 
         let (param, effective_temp) = if temp_celsius < 8.0 {
@@ -227,11 +490,11 @@ impl AhaClient {
 
         let resp = self.http.get(&url).send().await?;
         let status = resp.status();
-        let body = resp.text().await?;
+        let body = read_body_text(resp).await?;
 
         if status == StatusCode::FORBIDDEN || status == StatusCode::UNAUTHORIZED {
             return Err(FritzError::AuthFailed(
-                "AHA-Sitzung abgelaufen oder fehlende Berechtigung.".into(),
+                "The AHA session expired or the account lacks permission.".into(),
             ));
         }
 
@@ -280,38 +543,145 @@ impl AhaClient {
         let status = resp.status();
         if status == StatusCode::FORBIDDEN || status == StatusCode::UNAUTHORIZED {
             return Err(FritzError::AuthFailed(
-                "AHA-Sitzung abgelaufen oder fehlende Berechtigung.".into(),
+                "The AHA session expired or the account lacks permission.".into(),
             ));
         }
         if !status.is_success() {
-            let body = resp.text().await.unwrap_or_default();
+            let body = read_body_text(resp).await.unwrap_or_default();
             return Err(FritzError::HttpStatus {
                 status: status.as_u16(),
                 body: body.chars().take(240).collect(),
             });
         }
 
-        Ok(resp.bytes().await?.to_vec())
+        Ok(read_body_bytes(resp).await?)
     }
+}
+
+fn json_scalar_string(value: &Value) -> Option<String> {
+    match value {
+        Value::String(value) => Some(value.clone()),
+        Value::Number(value) => Some(value.to_string()),
+        _ => None,
+    }
+}
+
+fn json_string_field(value: &Value, name: &str) -> Option<String> {
+    value
+        .as_object()?
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case(name))
+        .and_then(|(_, value)| json_scalar_string(value))
+}
+
+fn validate_dns_uid(uid: &str) -> Result<()> {
+    if uid.is_empty()
+        || matches!(uid, "." | "..")
+        || !uid
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'))
+    {
+        return Err(FritzError::InvalidConfig("Invalid DNS domain UID.".into()));
+    }
+    Ok(())
+}
+
+fn normalize_dns_domain(input: &str) -> Result<String> {
+    let domain = input.trim().trim_end_matches('.').to_ascii_lowercase();
+    let valid = !domain.is_empty()
+        && domain.len() <= 253
+        && domain.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && label
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || ch == '-')
+                && label
+                    .chars()
+                    .next()
+                    .is_some_and(|ch| ch.is_ascii_alphanumeric())
+                && label
+                    .chars()
+                    .last()
+                    .is_some_and(|ch| ch.is_ascii_alphanumeric())
+        });
+    if !valid {
+        return Err(FritzError::InvalidConfig(
+            "Enter a valid domain name, such as example.com.".into(),
+        ));
+    }
+    Ok(domain)
+}
+
+/// Extracts the UID of a newly created DNS filter list/domain from an
+/// `{ "newUids": [ { "newUid": ... } ] }` response.
+fn extract_dns_list_uid(value: &Value) -> Result<String> {
+    let uid = value
+        .get("newUids")
+        .and_then(Value::as_array)
+        .and_then(|items| items.first())
+        .and_then(|item| item.get("newUid"))
+        .and_then(json_scalar_string)
+        .ok_or_else(|| {
+            FritzError::Xml("FRITZ!Box did not return a UID for the new DNS filter entry.".into())
+        })?;
+    validate_dns_uid(&uid)?;
+    Ok(uid)
+}
+
+fn normalize_dns_filter_name(input: &str) -> Result<String> {
+    let name = input.trim();
+    if name.is_empty() || name.chars().count() > 120 {
+        return Err(FritzError::InvalidConfig(
+            "Enter a list name of up to 120 characters.".into(),
+        ));
+    }
+    Ok(name.into())
+}
+
+fn validate_dns_filter_url(input: &str) -> Result<String> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() || trimmed.len() > 500 {
+        return Err(FritzError::InvalidConfig(
+            "Enter a valid list URL of up to 500 characters.".into(),
+        ));
+    }
+    let parsed = url::Url::parse(trimmed).map_err(|_| FritzError::InvalidConfig(
+        "Enter a complete list URL, such as https://example.com/blocklist.txt.".into(),
+    ))?;
+    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+        return Err(FritzError::InvalidConfig(
+            "The list URL must start with http:// or https:// and include a host name.".into(),
+        ));
+    }
+    Ok(trimmed.into())
 }
 
 fn parse_device_list_infos(xml: &str) -> Result<Vec<SmartHomeDevice>> {
     let doc = roxmltree::Document::parse(xml)
-        .map_err(|e| FritzError::Xml(format!("AHA-Geräteliste ungültig: {e}")))?;
+        .map_err(|e| FritzError::Xml(format!("Invalid AHA device list: {e}")))?;
 
     let mut devices = Vec::new();
 
     for node in doc.descendants().filter(|n| n.has_tag_name("device")) {
-        let ain = node.attribute("identifier").unwrap_or("").trim().to_string();
+        let ain = node
+            .attribute("identifier")
+            .unwrap_or("")
+            .trim()
+            .to_string();
         if ain.is_empty() {
             continue;
         }
         let product_name = node
             .attribute("productname")
-            .unwrap_or("Smart-Home-Gerät")
+            .unwrap_or("Smart Home device")
             .trim()
             .to_string();
-        let manufacturer = node.attribute("manufacturer").unwrap_or("").trim().to_string();
+        let manufacturer = node
+            .attribute("manufacturer")
+            .unwrap_or("")
+            .trim()
+            .to_string();
 
         let child_text = |parent: roxmltree::Node<'_, '_>, tag: &str| -> Option<String> {
             parent
@@ -408,7 +778,7 @@ fn parse_device_list_infos(xml: &str) -> Result<Vec<SmartHomeDevice>> {
 
 fn parse_session_info(xml: &str) -> Result<SessionInfo> {
     let doc = roxmltree::Document::parse(xml)
-        .map_err(|e| FritzError::Xml(format!("SessionInfo-XML ungültig: {e}")))?;
+        .map_err(|e| FritzError::Xml(format!("Invalid SessionInfo XML: {e}")))?;
 
     let get = |tag: &str| -> String {
         doc.descendants()
@@ -425,7 +795,7 @@ fn parse_session_info(xml: &str) -> Result<SessionInfo> {
 
     if sid.is_empty() {
         return Err(FritzError::Xml(
-            "SID fehlt in der Antwort von login_sid.lua.".into(),
+            "SID is missing from the login_sid.lua response.".into(),
         ));
     }
 
@@ -443,20 +813,20 @@ pub fn compute_challenge_response(challenge: &str, password: &str) -> Result<(St
         let parts: Vec<&str> = challenge.split('$').collect();
         if parts.len() != 5 {
             return Err(FritzError::AuthFailed(format!(
-                "Ungültiges PBKDF2-Challenge-Format: {challenge}"
+                "Invalid PBKDF2 challenge format: {challenge}"
             )));
         }
 
         let iter1: u32 = parts[1]
             .parse()
-            .map_err(|_| FritzError::AuthFailed("Ungültige PBKDF2-Iteration 1".into()))?;
+            .map_err(|_| FritzError::AuthFailed("Invalid PBKDF2 iteration 1".into()))?;
         let salt1 = hex::decode(parts[2])
-            .map_err(|_| FritzError::AuthFailed("Ungültiger PBKDF2-Salt 1".into()))?;
+            .map_err(|_| FritzError::AuthFailed("Invalid PBKDF2 salt 1".into()))?;
         let iter2: u32 = parts[3]
             .parse()
-            .map_err(|_| FritzError::AuthFailed("Ungültige PBKDF2-Iteration 2".into()))?;
+            .map_err(|_| FritzError::AuthFailed("Invalid PBKDF2 iteration 2".into()))?;
         let salt2 = hex::decode(parts[4])
-            .map_err(|_| FritzError::AuthFailed("Ungültiger PBKDF2-Salt 2".into()))?;
+            .map_err(|_| FritzError::AuthFailed("Invalid PBKDF2 salt 2".into()))?;
 
         let mut hash1 = [0u8; 32];
         pbkdf2_hmac::<Sha256>(password.as_bytes(), &salt1, iter1, &mut hash1);
@@ -473,7 +843,11 @@ pub fn compute_challenge_response(challenge: &str, password: &str) -> Result<(St
         let combined = format!("{challenge}-{password}");
         let mut utf16le = Vec::with_capacity(combined.len() * 2);
         for ch in combined.chars() {
-            let code = if (ch as u32) > 255 { '.' as u16 } else { ch as u16 };
+            let code = if (ch as u32) > 255 {
+                '.' as u16
+            } else {
+                ch as u16
+            };
             utf16le.extend_from_slice(&code.to_le_bytes());
         }
 
@@ -542,5 +916,31 @@ mod tests {
         assert!((d.power_watts.unwrap() - 42.35).abs() < 0.01);
         assert!((d.energy_kwh.unwrap() - 125.43).abs() < 0.01);
         assert!((d.voltage_volts.unwrap() - 231.5).abs() < 0.1);
+    }
+
+    #[test]
+    fn validates_dns_filter_list_name_and_url() {
+        assert_eq!(
+            normalize_dns_filter_name("  AdBlock List  ").unwrap(),
+            "AdBlock List"
+        );
+        assert!(normalize_dns_filter_name("   ").is_err());
+
+        assert!(validate_dns_filter_url("https://example.com/list.txt").is_ok());
+        assert!(validate_dns_filter_url("http://fritz.box/lists/hosts.conf").is_ok());
+        assert!(validate_dns_filter_url("").is_err());
+        assert!(validate_dns_filter_url("ftp://example.com/list.txt").is_err());
+        assert!(validate_dns_filter_url("not a url at all!").is_err());
+    }
+
+    #[test]
+    fn extracts_uid_from_new_uids_response() {
+        let sample = json!({
+            "newUids": [{ "newUid": "filterlist7", "path": "dnsfilter/filterlists" }]
+        });
+        assert_eq!(extract_dns_list_uid(&sample).unwrap(), "filterlist7");
+
+        let empty = json!({});
+        assert!(extract_dns_list_uid(&empty).is_err());
     }
 }

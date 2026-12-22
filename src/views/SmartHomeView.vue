@@ -12,11 +12,11 @@ let refreshTimer: number | null = null;
 const selectedHistoryAin = ref<string | null>(null);
 const historyRange = ref<HistoryRange>("day");
 const rangeOptions: { value: HistoryRange; label: string }[] = [
-  { value: "day", label: "Tag" },
-  { value: "week", label: "Woche" },
-  { value: "month", label: "Monat" },
-  { value: "threeMonths", label: "3 Monate" },
-  { value: "year", label: "Jahr" },
+  { value: "day", label: "Day" },
+  { value: "week", label: "Week" },
+  { value: "month", label: "Month" },
+  { value: "threeMonths", label: "3 months" },
+  { value: "year", label: "Year" },
 ];
 
 const selectedHistoryDevice = computed<SmartHomeDevice | null>(() => {
@@ -102,11 +102,11 @@ const smartChart = computed(() => {
   };
 });
 
-const de1 = new Intl.NumberFormat("de-DE", {
+const de1 = new Intl.NumberFormat("en-GB", {
   minimumFractionDigits: 1,
   maximumFractionDigits: 1,
 });
-const de2 = new Intl.NumberFormat("de-DE", {
+const de2 = new Intl.NumberFormat("en-GB", {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
 });
@@ -154,33 +154,34 @@ function formatKwh(val: number): string {
         <h1>Smart Home</h1>
         <p class="tabular">
           <template v-if="fritz.smartDevices.length > 0">
-            {{ fritz.smartDevices.filter((d) => d.present).length }} von
-            {{ fritz.smartDevices.length }} Geräten erreichbar
+            {{ fritz.smartDevices.filter((d) => d.present).length }} of
+            {{ fritz.smartDevices.length }} smart home
+            device{{ fritz.smartDevices.length === 1 ? "" : "s" }} reachable
             <template v-if="totalWatts !== null">
-              · Gesamtleistung aktuell {{ formatWatts(totalWatts) }}
+              · Current total power {{ formatWatts(totalWatts) }}
             </template>
           </template>
           <template v-else>
-            Schaltzustand, Temperatur und Stromverbrauch verbundener Smart-Home-Geräte.
+            Power state, temperature, and energy use of connected smart home devices.
           </template>
         </p>
       </div>
       <button type="button" :disabled="fritz.smartLoading" @click="fritz.fetchSmartHome">
-        {{ fritz.smartLoading ? "Lädt..." : "Aktualisieren" }}
+        {{ fritz.smartLoading ? "Loading..." : "Refresh" }}
       </button>
     </header>
 
     <div v-if="fritz.smartError" class="notice error" role="alert">
-      <div>Smart-Home-Daten konnten nicht geladen werden: {{ fritz.smartError }}</div>
+      <div>Could not load smart home data: {{ fritz.smartError }}</div>
       <div class="notice-actions">
         <button type="button" class="small" @click="emit('open-connection')">
-          Verbindung prüfen
+          Check connection
         </button>
       </div>
     </div>
 
     <p v-if="fritz.smartLoading && fritz.smartDevices.length === 0" class="empty-state" role="status">
-      Smart-Home-Geräte werden von der FRITZ!Box abgerufen...
+      Loading smart home devices from FRITZ!Box...
     </p>
 
     <section
@@ -188,9 +189,9 @@ function formatKwh(val: number): string {
       class="panel"
     >
       <p class="empty-state">
-        Keine Smart-Home-Geräte an dieser FRITZ!Box gefunden. Prüfe in der FRITZ!Box-Oberfläche
-        unter Smart Home, ob DECT-ULE- oder Zigbee-Geräte angemeldet sind und der Benutzer die
-        Smart-Home-Berechtigung besitzt.
+        No smart home devices found on this FRITZ!Box. Check the FRITZ!Box interface
+            under Smart Home to see whether DECT-ULE or Zigbee devices are registered and whether the user has
+            Smart Home permission.
       </p>
     </section>
 
@@ -202,13 +203,13 @@ function formatKwh(val: number): string {
             <p class="smart-product">{{ device.productName }}</p>
           </div>
           <span class="status-tag" :class="device.present ? 'ok' : 'error'">
-            {{ device.present ? "Verbunden" : "Offline" }}
+            {{ device.present ? "Connected" : "Offline" }}
           </span>
         </div>
 
         <dl class="smart-metrics">
           <div v-if="device.hasSwitch" class="smart-metric-item">
-            <dt>Schaltzustand</dt>
+            <dt>Switch status</dt>
             <dd>
               <span
                 class="status-tag"
@@ -216,42 +217,42 @@ function formatKwh(val: number): string {
               >
                 {{
                   device.switchOn === null
-                    ? "Unbekannt"
+                    ? "Unknown"
                     : device.switchOn
-                      ? "Eingeschaltet"
-                      : "Ausgeschaltet"
+                      ? "On"
+                      : "Off"
                 }}
               </span>
             </dd>
           </div>
 
           <div v-if="device.temperatureCelsius !== null" class="smart-metric-item">
-            <dt>Temperatur</dt>
+            <dt>Temperature</dt>
             <dd class="tabular">
               {{ formatTemp(device.temperatureCelsius) }}
               <span v-if="device.targetTempCelsius !== null" class="field-hint">
-                (Soll: {{ formatTemp(device.targetTempCelsius) }})
+                (Target: {{ formatTemp(device.targetTempCelsius) }})
               </span>
             </dd>
           </div>
 
           <div v-if="device.powerWatts !== null" class="smart-metric-item">
-            <dt>Leistung aktuell</dt>
+            <dt>Current power</dt>
             <dd class="tabular">{{ formatWatts(device.powerWatts) }}</dd>
           </div>
 
           <div v-if="device.energyKwh !== null" class="smart-metric-item">
-            <dt>Gesamtenergie</dt>
+            <dt>Total energy</dt>
             <dd class="tabular">{{ formatKwh(device.energyKwh) }}</dd>
           </div>
 
           <div v-if="device.voltageVolts !== null" class="smart-metric-item">
-            <dt>Netzspannung</dt>
+            <dt>Mains voltage</dt>
             <dd class="tabular">{{ de1.format(device.voltageVolts) }} V</dd>
           </div>
 
           <div v-if="device.batteryPercent !== null" class="smart-metric-item">
-            <dt>Batterie</dt>
+            <dt>Battery</dt>
             <dd class="tabular">
               <span :class="device.batteryLow ? 'status-tag warn' : ''">
                 {{ device.batteryPercent }} %
@@ -287,7 +288,7 @@ function formatKwh(val: number): string {
               :disabled="!device.present || fritz.switchingAin === device.ain"
               @click="fritz.setSmartTargetTemp(device.ain, 0)"
             >
-              Heizung aus
+              Turn heating off
             </button>
           </template>
 
@@ -297,7 +298,7 @@ function formatKwh(val: number): string {
             class="small"
             @click="openHistory(device)"
           >
-            {{ selectedHistoryAin === device.ain ? "Verlauf schließen" : "Verlauf" }}
+            {{ selectedHistoryAin === device.ain ? "Close history" : "History" }}
           </button>
 
           <button
@@ -308,13 +309,13 @@ function formatKwh(val: number): string {
             @click="fritz.toggleSmartSwitch(device.ain, !device.switchOn)"
           >
             <template v-if="fritz.switchingAin === device.ain">
-              Schaltet...
+              Switching...
             </template>
             <template v-else-if="device.switchLocked">
-              Schaltsperre aktiv
+              Switch lock active
             </template>
             <template v-else>
-              {{ device.switchOn ? "Ausschalten" : "Einschalten" }}
+              {{ device.switchOn ? "Turn off" : "Turn on" }}
             </template>
           </button>
         </div>
@@ -328,8 +329,8 @@ function formatKwh(val: number): string {
       aria-labelledby="smart-history-heading"
     >
       <div class="panel-header">
-        <h2 id="smart-history-heading">Verlauf: {{ selectedHistoryDevice.name }}</h2>
-        <div class="segment-group" role="group" aria-label="Smart-Home Zeitraum">
+        <h2 id="smart-history-heading">History: {{ selectedHistoryDevice.name }}</h2>
+        <div class="segment-group" role="group" aria-label="Smart home time range">
           <button
             v-for="opt in rangeOptions"
             :key="opt.value"
@@ -344,26 +345,27 @@ function formatKwh(val: number): string {
       </div>
 
       <p v-if="fritz.smartHistoryLoading" class="empty-state" role="status">
-        Verlauf wird geladen...
+        Loading history...
       </p>
       <p v-else-if="fritz.smartHistoryPoints.length < 2" class="empty-state">
-        Noch zu wenige Messpunkte für diesen Zeitraum erfasst. Messwerte werden bei jedem Abruf
-        automatisch in der Datenbank gespeichert.
+        Too few data points have been recorded for this period. Measurements are collected on each refresh
+        and saved to the database automatically.
       </p>
       <template v-else>
         <div class="chart-header-meta">
           <div class="chart-legend" style="margin-bottom: 0">
             <span v-if="smartChart.hasPower" class="legend-item">
               <span class="legend-swatch down" aria-hidden="true"></span>
-              Leistung (max. {{ smartChart.maxPower }})
+              Power (max. {{ smartChart.maxPower }})
             </span>
             <span v-if="smartChart.hasTemp" class="legend-item">
               <span class="legend-swatch up" aria-hidden="true"></span>
-              Temperatur (max. {{ smartChart.maxTemp }})
+              Temperature (max. {{ smartChart.maxTemp }})
             </span>
           </div>
           <span class="field-hint tabular">
-            {{ fritz.smartHistoryPoints.length }} Messpunkte
+            {{ fritz.smartHistoryPoints.length }}
+            data point{{ fritz.smartHistoryPoints.length === 1 ? "" : "s" }}
           </span>
         </div>
 
@@ -372,7 +374,7 @@ function formatKwh(val: number): string {
           viewBox="0 0 640 160"
           preserveAspectRatio="none"
           role="img"
-          aria-label="Temperatur- und Leistungsverlauf"
+          aria-label="Temperature and power history"
         >
           <polyline
             v-if="smartChart.powerPath"

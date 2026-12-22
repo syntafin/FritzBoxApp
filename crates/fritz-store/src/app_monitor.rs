@@ -151,26 +151,20 @@ impl ThroughputStore {
             )
             .optional()?;
 
-        let change_event = if let Some((
-            old_company,
-            old_desc,
-            old_file_ver,
-            old_prod_ver,
-            old_size,
-            old_sha,
-        )) = existing
-        {
-            let version_changed =
-                old_file_ver != input.file_version || old_prod_ver != input.product_version;
-            let metadata_changed =
-                old_company != input.company_name || old_desc != input.file_description;
-            let binary_changed = (!old_sha.is_empty()
-                && !input.sha256.is_empty()
-                && old_sha != input.sha256)
-                || (old_size != input.file_size as i64 && input.file_size > 0);
+        let change_event =
+            if let Some((old_company, old_desc, old_file_ver, old_prod_ver, old_size, old_sha)) =
+                existing
+            {
+                let version_changed =
+                    old_file_ver != input.file_version || old_prod_ver != input.product_version;
+                let metadata_changed =
+                    old_company != input.company_name || old_desc != input.file_description;
+                let binary_changed =
+                    (!old_sha.is_empty() && !input.sha256.is_empty() && old_sha != input.sha256)
+                        || (old_size != input.file_size as i64 && input.file_size > 0);
 
-            conn.execute(
-                "UPDATE app_fingerprints
+                conn.execute(
+                    "UPDATE app_fingerprints
                  SET exe_path = ?2,
                      app_name = ?3,
                      company_name = ?4,
@@ -182,69 +176,73 @@ impl ThroughputStore {
                      sha256 = ?10,
                      last_seen_ts = ?11
                  WHERE exe_key = ?1",
-                params![
-                    &exe_key,
-                    &input.exe_path,
-                    &input.app_name,
-                    &input.company_name,
-                    &input.file_description,
-                    &input.file_version,
-                    &input.product_version,
-                    input.file_size as i64,
-                    input.modified_ts,
-                    &input.sha256,
-                    ts_sec,
-                ],
-            )?;
+                    params![
+                        &exe_key,
+                        &input.exe_path,
+                        &input.app_name,
+                        &input.company_name,
+                        &input.file_description,
+                        &input.file_version,
+                        &input.product_version,
+                        input.file_size as i64,
+                        input.modified_ts,
+                        &input.sha256,
+                        ts_sec,
+                    ],
+                )?;
 
-            if version_changed || metadata_changed || binary_changed {
-                let change_kind = if version_changed {
-                    "version_changed"
-                } else if binary_changed {
-                    "binary_changed"
-                } else {
-                    "metadata_changed"
-                };
+                if version_changed || metadata_changed || binary_changed {
+                    let change_kind = if version_changed {
+                        "version_changed"
+                    } else if binary_changed {
+                        "binary_changed"
+                    } else {
+                        "metadata_changed"
+                    };
 
-                let mut parts: Vec<String> = Vec::new();
-                if old_file_ver != input.file_version {
-                    parts.push(format!(
-                        "Dateiversion: {} -> {}",
-                        old_file_ver.as_deref().unwrap_or("–"),
-                        input.file_version.as_deref().unwrap_or("–")
-                    ));
-                }
-                if old_prod_ver != input.product_version
-                    && input.product_version != input.file_version
-                {
-                    parts.push(format!(
-                        "Produktversion: {} -> {}",
-                        old_prod_ver.as_deref().unwrap_or("–"),
-                        input.product_version.as_deref().unwrap_or("–")
-                    ));
-                }
-                if old_company != input.company_name {
-                    parts.push(format!(
-                        "Hersteller: {} -> {}",
-                        old_company.as_deref().unwrap_or("–"),
-                        input.company_name.as_deref().unwrap_or("–")
-                    ));
-                }
-                if binary_changed && !old_sha.is_empty() && !input.sha256.is_empty() && old_sha != input.sha256 {
-                    parts.push(format!(
-                        "SHA-256: {} -> {}",
-                        short_hash(&old_sha),
-                        short_hash(&input.sha256)
-                    ));
-                }
-                let summary = if parts.is_empty() {
-                    "Dateimetadaten wurden geändert.".to_string()
-                } else {
-                    parts.join(" · ")
-                };
+                    let mut parts: Vec<String> = Vec::new();
+                    if old_file_ver != input.file_version {
+                        parts.push(format!(
+                            "Dateiversion: {} -> {}",
+                            old_file_ver.as_deref().unwrap_or("–"),
+                            input.file_version.as_deref().unwrap_or("–")
+                        ));
+                    }
+                    if old_prod_ver != input.product_version
+                        && input.product_version != input.file_version
+                    {
+                        parts.push(format!(
+                            "Produktversion: {} -> {}",
+                            old_prod_ver.as_deref().unwrap_or("–"),
+                            input.product_version.as_deref().unwrap_or("–")
+                        ));
+                    }
+                    if old_company != input.company_name {
+                        parts.push(format!(
+                            "Hersteller: {} -> {}",
+                            old_company.as_deref().unwrap_or("–"),
+                            input.company_name.as_deref().unwrap_or("–")
+                        ));
+                    }
+                    if binary_changed
+                        && !old_sha.is_empty()
+                        && !input.sha256.is_empty()
+                        && old_sha != input.sha256
+                    {
+                        parts.push(format!(
+                            "SHA-256: {} -> {}",
+                            short_hash(&old_sha),
+                            short_hash(&input.sha256)
+                        ));
+                    }
+                    let summary = if parts.is_empty() {
+                        "File metadata changed.".to_string()
+                    } else {
+                        parts.join(" · ")
+                    };
 
-                conn.execute(
-                    "INSERT INTO app_change_events (
+                    conn.execute(
+                        "INSERT INTO app_change_events (
                         detected_ts, exe_key, exe_path, app_name, change_kind, summary,
                         old_file_version, new_file_version,
                         old_product_version, new_product_version,
@@ -252,73 +250,85 @@ impl ThroughputStore {
                         old_sha256, new_sha256,
                         acknowledged
                      ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 0)",
-                    params![
-                        ts_sec,
-                        &exe_key,
-                        &input.exe_path,
-                        &input.app_name,
-                        change_kind,
-                        &summary,
-                        &old_file_ver,
-                        &input.file_version,
-                        &old_prod_ver,
-                        &input.product_version,
-                        &old_company,
-                        &input.company_name,
-                        if old_sha.is_empty() { None } else { Some(old_sha.as_str()) },
-                        if input.sha256.is_empty() { None } else { Some(input.sha256.as_str()) },
-                    ],
-                )?;
+                        params![
+                            ts_sec,
+                            &exe_key,
+                            &input.exe_path,
+                            &input.app_name,
+                            change_kind,
+                            &summary,
+                            &old_file_ver,
+                            &input.file_version,
+                            &old_prod_ver,
+                            &input.product_version,
+                            &old_company,
+                            &input.company_name,
+                            if old_sha.is_empty() {
+                                None
+                            } else {
+                                Some(old_sha.as_str())
+                            },
+                            if input.sha256.is_empty() {
+                                None
+                            } else {
+                                Some(input.sha256.as_str())
+                            },
+                        ],
+                    )?;
 
-                let id = conn.last_insert_rowid();
-                Some(AppChangeEvent {
-                    id,
-                    detected_ts: ts_sec,
-                    exe_key,
-                    exe_path: input.exe_path.clone(),
-                    app_name: input.app_name.clone(),
-                    change_kind: change_kind.to_string(),
-                    summary,
-                    old_file_version: old_file_ver,
-                    new_file_version: input.file_version.clone(),
-                    old_product_version: old_prod_ver,
-                    new_product_version: input.product_version.clone(),
-                    old_company,
-                    new_company: input.company_name.clone(),
-                    old_sha256: if old_sha.is_empty() { None } else { Some(old_sha) },
-                    new_sha256: if input.sha256.is_empty() {
-                        None
-                    } else {
-                        Some(input.sha256.clone())
-                    },
-                    acknowledged: false,
-                })
+                    let id = conn.last_insert_rowid();
+                    Some(AppChangeEvent {
+                        id,
+                        detected_ts: ts_sec,
+                        exe_key,
+                        exe_path: input.exe_path.clone(),
+                        app_name: input.app_name.clone(),
+                        change_kind: change_kind.to_string(),
+                        summary,
+                        old_file_version: old_file_ver,
+                        new_file_version: input.file_version.clone(),
+                        old_product_version: old_prod_ver,
+                        new_product_version: input.product_version.clone(),
+                        old_company,
+                        new_company: input.company_name.clone(),
+                        old_sha256: if old_sha.is_empty() {
+                            None
+                        } else {
+                            Some(old_sha)
+                        },
+                        new_sha256: if input.sha256.is_empty() {
+                            None
+                        } else {
+                            Some(input.sha256.clone())
+                        },
+                        acknowledged: false,
+                    })
+                } else {
+                    None
+                }
             } else {
-                None
-            }
-        } else {
-            conn.execute(
-                "INSERT INTO app_fingerprints (
+                conn.execute(
+                    "INSERT INTO app_fingerprints (
                     exe_key, exe_path, app_name, company_name, file_description,
                     file_version, product_version, file_size, modified_ts, sha256,
                     first_seen_ts, last_seen_ts
                  ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)",
-                params![
-                    &exe_key,
-                    &input.exe_path,
-                    &input.app_name,
-                    &input.company_name,
-                    &input.file_description,
-                    &input.file_version,
-                    &input.product_version,
-                    input.file_size as i64,
-                    input.modified_ts,
-                    &input.sha256,
-                    ts_sec,
-                ],
-            )?;
-            None
-        };
+                    params![
+                        &exe_key,
+                        &input.exe_path,
+                        &input.app_name,
+                        &input.company_name,
+                        &input.file_description,
+                        &input.file_version,
+                        &input.product_version,
+                        input.file_size as i64,
+                        input.modified_ts,
+                        &input.sha256,
+                        ts_sec,
+                    ],
+                )?;
+                None
+            };
 
         Ok(change_event)
     }
@@ -369,11 +379,7 @@ impl ThroughputStore {
         self.query_app_usage_at(range, now_sec())
     }
 
-    pub fn query_app_usage_at(
-        &self,
-        range: HistoryRange,
-        now_ts: i64,
-    ) -> Result<AppUsageResponse> {
+    pub fn query_app_usage_at(&self, range: HistoryRange, now_ts: i64) -> Result<AppUsageResponse> {
         let conn = self.conn.lock().expect("sqlite mutex poisoned");
         let start_sec = now_ts - range.window_secs();
         let bucket = range.volume_bucket_secs();
@@ -506,7 +512,10 @@ impl ThroughputStore {
 
     pub fn acknowledge_all_app_change_events(&self) -> Result<()> {
         let conn = self.conn.lock().expect("sqlite mutex poisoned");
-        conn.execute("UPDATE app_change_events SET acknowledged = 1 WHERE acknowledged = 0", [])?;
+        conn.execute(
+            "UPDATE app_change_events SET acknowledged = 1 WHERE acknowledged = 0",
+            [],
+        )?;
         Ok(())
     }
 
@@ -593,16 +602,10 @@ mod tests {
 
         // Record traffic across two hours
         store
-            .record_app_traffic_batch(
-                base - 3600,
-                &[(fp1.exe_path.clone(), 1_500_000, 250_000)],
-            )
+            .record_app_traffic_batch(base - 3600, &[(fp1.exe_path.clone(), 1_500_000, 250_000)])
             .unwrap();
         store
-            .record_app_traffic_batch(
-                base - 60,
-                &[(fp1.exe_path.clone(), 500_000, 100_000)],
-            )
+            .record_app_traffic_batch(base - 60, &[(fp1.exe_path.clone(), 500_000, 100_000)])
             .unwrap();
 
         let usage = store.query_app_usage_at(HistoryRange::Day, base).unwrap();

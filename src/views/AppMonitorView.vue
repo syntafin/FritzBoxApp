@@ -19,11 +19,11 @@ const expandedKey = ref<string | null>(null);
 const copiedKey = ref<string | null>(null);
 
 const rangeOptions: { value: HistoryRange; label: string }[] = [
-  { value: "day", label: "Tag" },
-  { value: "week", label: "Woche" },
-  { value: "month", label: "Monat" },
-  { value: "threeMonths", label: "3 Monate" },
-  { value: "year", label: "Jahr" },
+  { value: "day", label: "Day" },
+  { value: "week", label: "Week" },
+  { value: "month", label: "Month" },
+  { value: "threeMonths", label: "3 months" },
+  { value: "year", label: "Year" },
 ];
 
 onMounted(async () => {
@@ -67,7 +67,7 @@ async function copyText(key: string, value: string) {
 
 function formatDateTime(tsSec: number): string {
   if (!tsSec) return "–";
-  return new Date(tsSec * 1000).toLocaleString("de-DE", {
+  return new Date(tsSec * 1000).toLocaleString("en-GB", {
     day: "2-digit",
     month: "2-digit",
     year: "numeric",
@@ -84,11 +84,11 @@ function shortHash(hash: string | null | undefined): string {
 function changeKindMeta(kind: string): { label: string; cls: string } {
   switch (kind) {
     case "version_changed":
-      return { label: "Version geändert", cls: "warn" };
+      return { label: "Version changed", cls: "warn" };
     case "binary_changed":
-      return { label: "Datei geändert", cls: "error" };
+      return { label: "File changed", cls: "error" };
     default:
-      return { label: "Metadaten geändert", cls: "neutral" };
+      return { label: "Metadata changed", cls: "neutral" };
   }
 }
 
@@ -242,10 +242,10 @@ const filteredFingerprints = computed(() => {
   <div>
     <header class="view-header">
       <div>
-        <h1>Anwendungen & Datenverbrauch</h1>
+        <h1>Applications & data usage</h1>
         <p>
-          Lokale Netzwerk-Statistik pro Windows-Anwendung sowie Überwachung von Versions- und
-          Dateiänderungen.
+          Local network statistics per Windows application, plus monitoring of version and
+          file changes.
         </p>
       </div>
       <div class="actions">
@@ -268,14 +268,14 @@ const filteredFingerprints = computed(() => {
           :disabled="monitor.elevating"
           @click="monitor.restartAsAdmin"
         >
-          {{ monitor.elevating ? "Startet neu..." : "Als Administrator neu starten" }}
+          {{ monitor.elevating ? "Restarting..." : "Restart as administrator" }}
         </button>
         <button
           type="button"
           :disabled="monitor.usageLoading || monitor.changesLoading"
           @click="refreshCurrent"
         >
-          Aktualisieren
+          Refresh
         </button>
       </div>
     </header>
@@ -289,7 +289,7 @@ const filteredFingerprints = computed(() => {
       class="notice warn"
       role="status"
     >
-      Anwendungs-Tracking wird aktuell nur unter Windows unterstützt.
+      Application tracking is currently supported on Windows only.
     </div>
 
     <div
@@ -298,10 +298,9 @@ const filteredFingerprints = computed(() => {
       role="status"
     >
       <div>
-        <strong>Eingeschränkter Modus (ohne Administratorrechte):</strong>
-        Aktive Verbindungen sowie Versions-, Hersteller- und SHA-256-Änderungen werden vollständig
-        überwacht. Für die genaue Byte-Messung pro Anwendung (Windows ETW Kernel-Netzwerk) ist ein
-        Start als Administrator erforderlich.
+        <strong>Limited mode (without administrator privileges):</strong>
+        Active connections and changes to app versions, publishers, and SHA-256 hashes are
+        monitored. Run the app as an administrator to measure network traffic per app.
       </div>
       <div v-if="monitor.snapshot.etwError" class="field-hint" style="margin-top: 0.35rem">
         Detail: {{ monitor.snapshot.etwError }}
@@ -309,7 +308,7 @@ const filteredFingerprints = computed(() => {
     </div>
 
     <div class="toolbar" style="justify-content: space-between">
-      <div class="segment-group" role="tablist" aria-label="Anwendungsmonitor-Bereiche">
+      <div class="segment-group" role="tablist" aria-label="Application monitor sections">
         <button
           type="button"
           role="tab"
@@ -318,7 +317,7 @@ const filteredFingerprints = computed(() => {
           :aria-selected="activeTab === 'usage'"
           @click="activeTab = 'usage'"
         >
-          Datenverbrauch & Live
+          Data usage & live traffic
         </button>
         <button
           type="button"
@@ -328,7 +327,7 @@ const filteredFingerprints = computed(() => {
           :aria-selected="activeTab === 'changes'"
           @click="activeTab = 'changes'"
         >
-          Änderungsprotokoll
+          Change log
           <span
             v-if="monitor.unacknowledgedCount > 0"
             class="status-tag warn tabular"
@@ -348,7 +347,7 @@ const filteredFingerprints = computed(() => {
             monitor.fetchFingerprints();
           "
         >
-          Erfasste Anwendungen ({{ monitor.fingerprints.length }})
+          Tracked applications ({{ monitor.fingerprints.length }})
         </button>
       </div>
 
@@ -357,15 +356,15 @@ const filteredFingerprints = computed(() => {
         class="status-tag"
         :class="monitor.snapshot.etwActive ? 'ok' : 'neutral'"
       >
-        {{ monitor.snapshot.etwActive ? "ETW-Traffic aktiv" : "Nur Verbindungs- & Versions-Scan" }}
+        {{ monitor.snapshot.etwActive ? "ETW traffic active" : "Connections and version scan only" }}
       </span>
     </div>
 
-    <!-- TAB 1: USAGE & LIVE -->
+    <!-- Tab 1: Usage & live traffic -->
     <template v-if="activeTab === 'usage'">
       <div class="metrics-row">
         <div class="metric-box">
-          <div class="metric-label">Download (Zeitraum)</div>
+          <div class="metric-label">Download (period)</div>
           <div class="metric-value tabular">
             {{
               monitor.usageData ? formatTotalBytes(monitor.usageData.totalDownBytes) : "–"
@@ -382,7 +381,7 @@ const filteredFingerprints = computed(() => {
         </div>
 
         <div class="metric-box">
-          <div class="metric-label">Upload (Zeitraum)</div>
+          <div class="metric-label">Upload (period)</div>
           <div class="metric-value tabular">
             {{
               monitor.usageData ? formatTotalBytes(monitor.usageData.totalUpBytes) : "–"
@@ -399,7 +398,7 @@ const filteredFingerprints = computed(() => {
         </div>
 
         <div class="metric-box">
-          <div class="metric-label">Gesamt (Zeitraum)</div>
+          <div class="metric-label">Total (period)</div>
           <div class="metric-value tabular">
             {{
               monitor.usageData
@@ -410,25 +409,27 @@ const filteredFingerprints = computed(() => {
             }}
           </div>
           <div class="metric-sub tabular">
-            {{ monitor.usageData ? monitor.usageData.apps.length : 0 }} Anwendungen mit Traffic
+            {{ monitor.usageData ? monitor.usageData.apps.length : 0 }}
+            app{{ monitor.usageData?.apps.length === 1 ? "" : "s" }} with network activity
           </div>
         </div>
 
         <div class="metric-box">
-          <div class="metric-label">Aktiv im Netzwerk</div>
+          <div class="metric-label">Active on the network</div>
           <div class="metric-value tabular">
             {{ monitor.snapshot ? monitor.snapshot.liveApps.length : 0 }} Apps
           </div>
           <div class="metric-sub tabular">
-            {{ monitor.unacknowledgedCount }} neue Versionsänderungen
+            {{ monitor.unacknowledgedCount }} unacknowledged version
+            change{{ monitor.unacknowledgedCount === 1 ? "" : "s" }}
           </div>
         </div>
       </div>
 
       <section class="panel" aria-labelledby="app-top-heading">
         <div class="panel-header">
-          <h2 id="app-top-heading">Datenverbrauch nach Anwendung (Top 8)</h2>
-          <div class="segment-group" role="group" aria-label="Zeitraum wählen">
+          <h2 id="app-top-heading">Data usage by application (top 8)</h2>
+          <div class="segment-group" role="group" aria-label="Choose time range">
             <button
               v-for="opt in rangeOptions"
               :key="opt.value"
@@ -452,17 +453,16 @@ const filteredFingerprints = computed(() => {
           class="empty-state"
           role="status"
         >
-          Anwendungs-Statistik wird aus der lokalen Datenbank geladen...
+          Loading application statistics from the local database...
         </p>
 
         <p v-else-if="topUsageApps.length === 0" class="empty-state">
-          Für diesen Zeitraum liegen noch keine Byte-Messwerte pro Anwendung vor.
+          No per-app byte measurements are available for this period.
           <template v-if="monitor.snapshot && !monitor.snapshot.etwActive">
-            Starte die App als Administrator, um den Datenverbrauch pro Anwendung per ETW
-            aufzuzeichnen.
+            Run the app as an administrator to collect per-application network usage with ETW.
           </template>
           <template v-else>
-            Sobald Anwendungen Daten übertragen, erscheinen die Balken automatisch hier.
+            App traffic will appear here automatically.
           </template>
         </p>
 
@@ -498,42 +498,44 @@ const filteredFingerprints = computed(() => {
 
       <section class="panel" aria-labelledby="app-table-heading">
         <div class="panel-header">
-          <h2 id="app-table-heading">Anwendungen im Detail</h2>
-          <span class="field-hint tabular">{{ combinedApps.length }} Einträge</span>
+          <h2 id="app-table-heading">Application details</h2>
+          <span class="field-hint tabular">
+            {{ combinedApps.length }} {{ combinedApps.length === 1 ? "entry" : "entries" }}
+          </span>
         </div>
 
         <div class="toolbar">
           <input
             v-model="searchQuery"
             type="search"
-            placeholder="Nach Anwendung, Hersteller, Version oder Pfad filtern..."
-            aria-label="Anwendungen filtern"
+            placeholder="Filter by application, publisher, version, or path..."
+            aria-label="Filter applications"
           />
-          <select v-model="sortBy" aria-label="Sortierung wählen">
-            <option value="total">Sortierung: Gesamtvolumen</option>
+          <select v-model="sortBy" aria-label="Choose sort order">
+            <option value="total">Sort by: total usage</option>
             <option value="down">Sortierung: Download</option>
             <option value="up">Sortierung: Upload</option>
             <option value="live">Sortierung: Live-Rate</option>
-            <option value="connections">Sortierung: Aktive Verbindungen</option>
+            <option value="connections">Sort by: active connections</option>
             <option value="name">Sortierung: Name (A-Z)</option>
           </select>
         </div>
 
         <p v-if="combinedApps.length === 0" class="empty-state">
-          Keine Anwendungen gefunden, die dem Filter entsprechen.
+          No applications match this filter.
         </p>
 
         <div v-else class="table-wrap">
           <table class="data-table">
             <thead>
               <tr>
-                <th>Anwendung</th>
+                <th>Application</th>
                 <th>Version</th>
                 <th>Live (↓ / ↑)</th>
                 <th>Download</th>
                 <th>Upload</th>
-                <th>Gesamt</th>
-                <th>Verbindungen</th>
+                <th>Total</th>
+                <th>Connections</th>
               </tr>
             </thead>
             <tbody>
@@ -577,7 +579,7 @@ const filteredFingerprints = computed(() => {
                   <td colspan="7">
                     <div class="app-detail-box">
                       <div>
-                        <span class="field-hint">Programmpfad: </span>
+                        <span class="field-hint">File path: </span>
                         <code class="app-path-code">{{ row.exePath }}</code>
                       </div>
                       <button
@@ -585,7 +587,7 @@ const filteredFingerprints = computed(() => {
                         class="copy-btn"
                         @click="copyText(`path-${row.exeKey}`, row.exePath)"
                       >
-                        {{ copiedKey === `path-${row.exeKey}` ? "Kopiert" : "Pfad kopieren" }}
+                        {{ copiedKey === `path-${row.exeKey}` ? "Copied" : "Copy path" }}
                       </button>
                     </div>
                   </td>
@@ -597,11 +599,11 @@ const filteredFingerprints = computed(() => {
       </section>
     </template>
 
-    <!-- TAB 2: VERSION & BINARY CHANGE EVENTS -->
+    <!-- Tab 2: Version & binary change events -->
     <template v-else-if="activeTab === 'changes'">
       <section class="panel" aria-labelledby="changes-heading">
         <div class="panel-header">
-          <h2 id="changes-heading">Erkannte Versions- & Dateiänderungen</h2>
+          <h2 id="changes-heading">Detected version and file changes</h2>
           <div class="actions">
             <button
               type="button"
@@ -609,7 +611,7 @@ const filteredFingerprints = computed(() => {
               :aria-pressed="showUnreadOnly"
               @click="showUnreadOnly = !showUnreadOnly"
             >
-              {{ showUnreadOnly ? "Alle anzeigen" : "Nur ungelesene" }}
+              {{ showUnreadOnly ? "Show all" : "Unread only" }}
             </button>
             <button
               v-if="monitor.unacknowledgedCount > 0"
@@ -617,7 +619,7 @@ const filteredFingerprints = computed(() => {
               class="small primary"
               @click="monitor.acknowledgeAllEvents"
             >
-              Alle als gelesen markieren
+              Mark all as read
             </button>
           </div>
         </div>
@@ -630,8 +632,8 @@ const filteredFingerprints = computed(() => {
           <input
             v-model="searchQuery"
             type="search"
-            placeholder="Nach Anwendung, Pfad oder Änderung filtern..."
-            aria-label="Änderungen filtern"
+            placeholder="Filter by application, path, or change..."
+            aria-label="Filter changes"
           />
         </div>
 
@@ -640,17 +642,16 @@ const filteredFingerprints = computed(() => {
           class="empty-state"
           role="status"
         >
-          Änderungsprotokoll wird geladen...
+          Loading change log...
         </p>
 
         <p v-else-if="filteredChangeEvents.length === 0" class="empty-state">
           <template v-if="showUnreadOnly">
-            Keine ungelesenen Änderungen vorhanden.
+            No unread changes.
           </template>
           <template v-else>
-            Noch keine Versions- oder Dateiänderungen protokolliert. Sobald eine bekannte Anwendung
-            ihre Versionsinfo, ihren Hersteller oder ihren SHA-256-Hash ändert, erscheint der
-            Eintrag automatisch hier und als Desktop-Benachrichtigung.
+            No version or file changes have been recorded yet. Changes to a known app’s version,
+            publisher, or SHA-256 hash will appear here and as a desktop notification.
           </template>
         </p>
 
@@ -672,7 +673,7 @@ const filteredFingerprints = computed(() => {
                   {{ changeKindMeta(ev.changeKind).label }}
                 </span>
                 <span v-if="!ev.acknowledged" class="status-tag warn" style="margin-left: 0.4rem">
-                  Neu
+                  New
                 </span>
               </div>
               <div class="actions">
@@ -683,7 +684,7 @@ const filteredFingerprints = computed(() => {
                   class="small"
                   @click="monitor.acknowledgeEvent(ev.id)"
                 >
-                  Bestätigen
+                  Acknowledge
                 </button>
               </div>
             </div>
@@ -701,12 +702,15 @@ const filteredFingerprints = computed(() => {
       </section>
     </template>
 
-    <!-- TAB 3: REGISTERED APP FINGERPRINTS -->
+    <!-- Tab 3: Registered app fingerprints -->
     <template v-else>
       <section class="panel" aria-labelledby="fingerprints-heading">
         <div class="panel-header">
-          <h2 id="fingerprints-heading">Überwachte Anwendungen (Fingerprints)</h2>
-          <span class="field-hint tabular">{{ filteredFingerprints.length }} Einträge</span>
+          <h2 id="fingerprints-heading">Monitored applications (fingerprints)</h2>
+          <span class="field-hint tabular">
+            {{ filteredFingerprints.length }}
+            {{ filteredFingerprints.length === 1 ? "entry" : "entries" }}
+          </span>
         </div>
 
         <div v-if="monitor.fingerprintsError" class="notice error" role="alert">
@@ -717,8 +721,8 @@ const filteredFingerprints = computed(() => {
           <input
             v-model="searchQuery"
             type="search"
-            placeholder="Nach Anwendung, Hersteller, Version oder Pfad filtern..."
-            aria-label="Fingerprints filtern"
+            placeholder="Filter by application, publisher, version, or path..."
+            aria-label="Filter fingerprints"
           />
         </div>
 
@@ -727,21 +731,21 @@ const filteredFingerprints = computed(() => {
           class="empty-state"
           role="status"
         >
-          Anwendungs-Fingerprints werden geladen...
+          Loading application fingerprints...
         </p>
 
         <p v-else-if="filteredFingerprints.length === 0" class="empty-state">
-          Noch keine Anwendungen erfasst. Sobald Programme Netzwerkverbindungen nutzen, werden ihre
-          Versionsinfos und SHA-256-Hashes hier hinterlegt.
+          No applications have been recorded yet. Once programs use network connections, their
+          version information and SHA-256 hashes are recorded here.
         </p>
 
         <div v-else class="table-wrap">
           <table class="data-table">
             <thead>
               <tr>
-                <th>Anwendung</th>
-                <th>Dateiversion</th>
-                <th>Größe</th>
+                <th>Application</th>
+                <th>File version</th>
+                <th>Size</th>
                 <th>SHA-256</th>
                 <th>Zuletzt gesehen</th>
               </tr>
@@ -771,7 +775,7 @@ const filteredFingerprints = computed(() => {
                       class="copy-btn"
                       @click="copyText(`sha-${fp.exeKey}`, fp.sha256)"
                     >
-                      {{ copiedKey === `sha-${fp.exeKey}` ? "Kopiert" : "Kopieren" }}
+                      {{ copiedKey === `sha-${fp.exeKey}` ? "Copied" : "Copy" }}
                     </button>
                   </div>
                   <span v-else>–</span>

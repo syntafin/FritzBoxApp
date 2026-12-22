@@ -70,7 +70,7 @@ impl Tr064Client {
 
 fn parse_update_info(xml: &str) -> Result<UpdateInfo> {
     let doc = roxmltree::Document::parse(xml)
-        .map_err(|e| FritzError::Xml(format!("UserInterface-XML ungültig: {e}")))?;
+        .map_err(|e| FritzError::Xml(format!("Invalid UserInterface XML: {e}")))?;
 
     let find = |tag: &str| -> Option<String> {
         doc.descendants()
@@ -97,7 +97,7 @@ fn parse_update_info(xml: &str) -> Result<UpdateInfo> {
 
 fn parse_device_log(xml: &str) -> Result<Vec<DeviceLogEntry>> {
     let doc = roxmltree::Document::parse(xml)
-        .map_err(|e| FritzError::Xml(format!("DeviceLog-XML ungültig: {e}")))?;
+        .map_err(|e| FritzError::Xml(format!("Invalid DeviceLog XML: {e}")))?;
 
     let raw = doc
         .descendants()
@@ -153,8 +153,8 @@ mod tests {
     fn parses_device_log_lines() {
         let sample = r#"<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
             <s:Body><u:GetDeviceLogResponse xmlns:u="urn:dslforum-org:service:DeviceInfo:1">
-                <NewDeviceLog>29.11.26 14:22:05 Internetverbindung wurde erfolgreich hergestellt.
-29.11.26 14:21:58 DSL ist verfügbar.</NewDeviceLog>
+                <NewDeviceLog>29.11.26 14:22:05 Internet connection established successfully.
+29.11.26 14:21:58 DSL is available.</NewDeviceLog>
             </u:GetDeviceLogResponse></s:Body></s:Envelope>"#;
 
         let entries = parse_device_log(sample).expect("parses log");
@@ -162,7 +162,7 @@ mod tests {
         assert_eq!(entries[0].timestamp, "29.11.26 14:22:05");
         assert_eq!(
             entries[0].message,
-            "Internetverbindung wurde erfolgreich hergestellt."
+            "Internet connection established successfully."
         );
     }
 }

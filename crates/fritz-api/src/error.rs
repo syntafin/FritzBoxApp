@@ -4,24 +4,24 @@ pub type Result<T> = std::result::Result<T, FritzError>;
 
 #[derive(Debug, Error)]
 pub enum FritzError {
-    #[error("Ungültige Konfiguration: {0}")]
+    #[error("Invalid configuration: {0}")]
     InvalidConfig(String),
 
-    #[error("Netzwerkfehler: {0}")]
+    #[error("Network error: {0}")]
     Http(#[from] reqwest::Error),
 
-    #[error("XML-Verarbeitungsfehler: {0}")]
+    #[error("XML processing error: {0}")]
     Xml(String),
 
-    #[error("Authentifizierung fehlgeschlagen: {0}")]
+    #[error("Authentication failed: {0}")]
     AuthFailed(String),
 
-    #[error("Login vorübergehend gesperrt (Wartezeit: {0} Sekunden)")]
+    #[error("Sign-in temporarily blocked (wait {0} seconds)")]
     LoginBlocked(u64),
 
-    #[error("HTTP-Fehler {status}: {body}")]
+    #[error("HTTP error {status}: {body}")]
     HttpStatus { status: u16, body: String },
 
-    #[error("SOAP-Fehler ({code}): {description}")]
+    #[error("SOAP error ({code}): {description}")]
     SoapFault { code: String, description: String },
 }

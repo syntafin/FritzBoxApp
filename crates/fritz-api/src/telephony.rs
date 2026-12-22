@@ -66,8 +66,9 @@ impl Tr064Client {
             )
             .await?;
 
-        let list_url = extract_tag(&url_xml, "NewCallListURL")
-            .ok_or_else(|| FritzError::Xml("NewCallListURL fehlt in der Antwort.".into()))?;
+        let list_url = extract_tag(&url_xml, "NewCallListURL").ok_or_else(|| {
+            FritzError::Xml("NewCallListURL is missing from the response.".into())
+        })?;
         let xml = self.get_tr064_path(&list_url).await?;
         parse_call_list_xml(&xml)
     }
@@ -106,7 +107,7 @@ impl Tr064Client {
             };
 
             let pb_name = extract_tag(&pb_xml, "NewPhonebookName")
-                .unwrap_or_else(|| format!("Telefonbuch {id}"));
+                .unwrap_or_else(|| format!("Phonebook {id}"));
             let Some(pb_url) = extract_tag(&pb_xml, "NewPhonebookURL") else {
                 continue;
             };
@@ -206,11 +207,11 @@ impl Tr064Client {
         let num = number.trim();
         if num.is_empty() {
             return Err(FritzError::InvalidConfig(
-                "Rufnummer darf nicht leer sein.".into(),
+                "Phone number cannot be empty.".into(),
             ));
         }
         let name = if label.trim().is_empty() {
-            format!("Gesperrt ({num})")
+            format!("Blocked ({num})")
         } else {
             label.trim().to_string()
         };
@@ -269,7 +270,7 @@ fn map_call_type(code: &str) -> String {
 
 fn parse_call_list_xml(xml: &str) -> Result<Vec<CallEntry>> {
     let doc = roxmltree::Document::parse(xml)
-        .map_err(|e| FritzError::Xml(format!("Anrufliste-XML ungültig: {e}")))?;
+        .map_err(|e| FritzError::Xml(format!("Invalid call list XML: {e}")))?;
 
     let mut calls = Vec::new();
     for node in doc.descendants().filter(|n| n.has_tag_name("Call")) {
@@ -308,7 +309,7 @@ fn parse_call_list_xml(xml: &str) -> Result<Vec<CallEntry>> {
 
 fn parse_phonebook_xml(xml: &str, phonebook_name: &str) -> Result<Vec<PhonebookContact>> {
     let doc = roxmltree::Document::parse(xml)
-        .map_err(|e| FritzError::Xml(format!("Telefonbuch-XML ungültig: {e}")))?;
+        .map_err(|e| FritzError::Xml(format!("Invalid phonebook XML: {e}")))?;
 
     let mut contacts = Vec::new();
     for contact in doc.descendants().filter(|n| n.has_tag_name("contact")) {
@@ -380,7 +381,7 @@ fn parse_tam_list_xml(xml: &str) -> Vec<TamInfo> {
         list.push(TamInfo {
             index,
             name: if name.is_empty() {
-                format!("Anrufbeantworter {}", index + 1)
+                format!("Voicemail {}", index + 1)
             } else {
                 name
             },
@@ -393,7 +394,7 @@ fn parse_tam_list_xml(xml: &str) -> Vec<TamInfo> {
 
 fn parse_tam_messages_xml(xml: &str, default_tam: u32) -> Result<Vec<TamMessage>> {
     let doc = roxmltree::Document::parse(xml)
-        .map_err(|e| FritzError::Xml(format!("AB-Nachrichten-XML ungültig: {e}")))?;
+        .map_err(|e| FritzError::Xml(format!("Invalid answering machine message XML: {e}")))?;
 
     let mut messages = Vec::new();
     for msg in doc.descendants().filter(|n| n.has_tag_name("Message")) {
@@ -450,13 +451,13 @@ mod tests {
         assert_eq!(calls[0].call_type, "missed");
         assert_eq!(calls[0].name, "Anna Beispiel");
 
-        let pb_xml = r#"<phonebooks><phonebook name="Telefonbuch">
+        let pb_xml = r#"<phonebooks><phonebook name="Phonebook">
           <contact>
             <person><realName>Anna Beispiel</realName></person>
             <telephony><number type="mobile">01701234567</number></telephony>
           </contact>
         </phonebook></phonebooks>"#;
-        let contacts = parse_phonebook_xml(pb_xml, "Telefonbuch").expect("parses phonebook");
+        let contacts = parse_phonebook_xml(pb_xml, "Phonebook").expect("parses phonebook");
         assert_eq!(contacts.len(), 1);
         assert_eq!(contacts[0].numbers[0].number, "01701234567");
 

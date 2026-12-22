@@ -2,21 +2,21 @@ mod app_monitor;
 mod secrets;
 
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use app_monitor::{AppMonitorSnapshot, AppMonitorState, MonitorPoller};
 use base64::Engine as _;
 use fritz_api::aha::AhaClient;
 use fritz_api::callmonitor::parse_callmonitor_line;
 use fritz_api::tr064::Tr064Client;
 use fritz_api::{
-    CallEntry, ConnectionTestReport, DeviceLogEntry, DslLineInfo, FritzConfig, FritzError,
-    InternetStatus, NetworkHost, PhonebookContact, SmartHomeDevice, SystemStatus, TamInfo,
-    TamMessage, ThroughputSample, WlanNetworkInfo,
+    CallEntry, ConnectionTestReport, DeviceLogEntry, DnsFilterSnapshot, DslLineInfo, FritzConfig,
+    FritzError, InternetStatus, NetworkHost, PhonebookContact, SmartHomeDevice, SystemStatus,
+    TamInfo, TamMessage, ThroughputSample, WlanNetworkInfo,
 };
-use app_monitor::{AppMonitorSnapshot, AppMonitorState, MonitorPoller};
 use fritz_store::{
-    AppChangeEvent, AppFingerprint, AppUsageResponse, ConnectionSettings, DevicePresence,
-    DslHistoryPoint, HistoryRange, HistoryResponse, HostSnapshot, SettingsStore,
+    AppChangeEvent, AppFingerprint, AppUsageResponse, DevicePresence, DslHistoryPoint,
+    HistoryRange, HistoryResponse, HostSnapshot, RouterRestartSchedule, SettingsStore,
     SmartHomeHistoryPoint, SmartHomeSampleInput, ThroughputStore, VolumeHistoryResponse,
 };
 use qrcode::render::svg;
@@ -122,7 +122,7 @@ fn settings_store(app: &AppHandle) -> Result<SettingsStore, String> {
     let dir = app
         .path()
         .app_data_dir()
-        .map_err(|e| format!("App-Datenverzeichnis nicht verfügbar: {e}"))?;
+        .map_err(|e| format!("App data directory unavailable: {e}"))?;
     Ok(SettingsStore::new(&dir))
 }
 
@@ -130,7 +130,7 @@ fn build_saved_config(app: &AppHandle) -> Result<FritzConfig, String> {
     let store = settings_store(app)?;
     let settings = store
         .load()
-        .map_err(|e| format!("Einstellungen konnten nicht geladen werden: {e}"))?;
+        .map_err(|e| format!("Could not load settings: {e}"))?;
     let password = secrets::load_password()?.unwrap_or_default();
 
     Ok(FritzConfig {
@@ -147,7 +147,7 @@ fn load_connection_settings(app: AppHandle) -> Result<LoadedSettings, String> {
     let store = settings_store(&app)?;
     let settings = store
         .load()
-        .map_err(|e| format!("Einstellungen konnten nicht geladen werden: {e}"))?;
+        .map_err(|e| format!("Could not load settings: {e}"))?;
     let has_stored_password = secrets::load_password()?.is_some();
 
     Ok(LoadedSettings {
@@ -184,25 +184,30 @@ fn save_connection_settings(
         "callto" => "callto".to_string(),
         _ => "tel".to_string(),
     };
-    let settings = ConnectionSettings {
-        host: payload.host.trim().to_string(),
-        username: payload.username.trim().to_string(),
-        use_https: payload.use_https,
-        accept_invalid_certs: payload.accept_invalid_certs,
-        minimize_to_tray: payload.minimize_to_tray,
-        desktop_notifications: payload.desktop_notifications,
-        collector_url: payload.collector_url.trim().trim_end_matches('/').to_string(),
-        collector_token: payload.collector_token.trim().to_string(),
-        server_proxy_live: payload.server_proxy_live,
-        dialer_mode,
-        dialer_scheme,
-        dialer_exe_path: payload.dialer_exe_path.trim().to_string(),
-        start_as_admin: payload.start_as_admin,
-    };
+    let mut settings = store
+        .load()
+        .map_err(|e| format!("Could not load settings: {e}"))?;
+    settings.host = payload.host.trim().to_string();
+    settings.username = payload.username.trim().to_string();
+    settings.use_https = payload.use_https;
+    settings.accept_invalid_certs = payload.accept_invalid_certs;
+    settings.minimize_to_tray = payload.minimize_to_tray;
+    settings.desktop_notifications = payload.desktop_notifications;
+    settings.collector_url = payload
+        .collector_url
+        .trim()
+        .trim_end_matches('/')
+        .to_string();
+    settings.collector_token = payload.collector_token.trim().to_string();
+    settings.server_proxy_live = payload.server_proxy_live;
+    settings.dialer_mode = dialer_mode;
+    settings.dialer_scheme = dialer_scheme;
+    settings.dialer_exe_path = payload.dialer_exe_path.trim().to_string();
+    settings.start_as_admin = payload.start_as_admin;
 
     store
         .save(&settings)
-        .map_err(|e| format!("Einstellungen konnten nicht gespeichert werden: {e}"))?;
+        .map_err(|e| format!("Could not save settings: {e}"))?;
 
     if !payload.password.is_empty() {
         secrets::save_password(&payload.password)?;
@@ -263,7 +268,10 @@ async fn test_fritz_connection(payload: SettingsPayload) -> Result<ConnectionTes
 async fn get_internet_status(app: AppHandle) -> Result<InternetStatus, String> {
     let config = build_saved_config(&app)?;
     let client = Tr064Client::new(config).map_err(|e| e.to_string())?;
-    client.get_internet_status().await.map_err(|e| e.to_string())
+    client
+        .get_internet_status()
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -272,7 +280,8 @@ async fn get_throughput_sample(
     state: State<'_, AppState>,
 ) -> Result<ThroughputSample, String> {
     if let Some((base, token)) = load_live_proxy_config(&app) {
-        return collector_get_json::<ThroughputSample>(&base, &token, "/api/throughput/latest").await;
+        return collector_get_json::<ThroughputSample>(&base, &token, "/api/throughput/latest")
+            .await;
     }
 
     let config = build_saved_config(&app)?;
@@ -289,7 +298,9 @@ async fn get_throughput_sample(
         sample.upstream_bytes_per_sec,
     );
     if let (Some(rx), Some(tx)) = (sample.total_bytes_received, sample.total_bytes_sent) {
-        let _ = state.throughput_store.record_volume_counters(ts_sec, rx, tx);
+        let _ = state
+            .throughput_store
+            .record_volume_counters(ts_sec, rx, tx);
     }
 
     Ok(sample)
@@ -307,7 +318,11 @@ fn range_query_str(range: HistoryRange) -> &'static str {
 
 fn load_collector_config(app: &AppHandle) -> Option<(String, String)> {
     let settings = settings_store(app).ok()?.load().ok()?;
-    let url = settings.collector_url.trim().trim_end_matches('/').to_string();
+    let url = settings
+        .collector_url
+        .trim()
+        .trim_end_matches('/')
+        .to_string();
     if url.is_empty() {
         None
     } else {
@@ -320,7 +335,11 @@ fn load_live_proxy_config(app: &AppHandle) -> Option<(String, String)> {
     if !settings.server_proxy_live {
         return None;
     }
-    let url = settings.collector_url.trim().trim_end_matches('/').to_string();
+    let url = settings
+        .collector_url
+        .trim()
+        .trim_end_matches('/')
+        .to_string();
     if url.is_empty() {
         None
     } else {
@@ -336,7 +355,7 @@ async fn collector_get_json<T: serde::de::DeserializeOwned>(
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
         .build()
-        .map_err(|e| format!("HTTP-Client-Fehler: {e}"))?;
+        .map_err(|e| format!("HTTP client error: {e}"))?;
     let url = format!("{base_url}{path_and_query}");
     let mut req = client.get(&url);
     if !token.is_empty() {
@@ -345,12 +364,12 @@ async fn collector_get_json<T: serde::de::DeserializeOwned>(
     let resp = req
         .send()
         .await
-        .map_err(|e| format!("NAS-Server nicht erreichbar ({url}): {e}"))?;
+        .map_err(|e| format!("NAS server unreachable ({url}): {e}"))?;
     let status = resp.status();
     let text = resp
         .text()
         .await
-        .map_err(|e| format!("Antwort vom NAS-Server ungültig: {e}"))?;
+        .map_err(|e| format!("Invalid response from NAS server: {e}"))?;
     if !status.is_success() {
         let detail = text.trim();
         return if detail.is_empty() {
@@ -359,8 +378,7 @@ async fn collector_get_json<T: serde::de::DeserializeOwned>(
             Err(format!("NAS-Server (HTTP {}): {detail}", status.as_u16()))
         };
     }
-    serde_json::from_str::<T>(&text)
-        .map_err(|e| format!("NAS-Server-JSON konnte nicht gelesen werden: {e}"))
+    serde_json::from_str::<T>(&text).map_err(|e| format!("Could not read NAS server JSON: {e}"))
 }
 
 async fn collector_post_json<B: serde::Serialize, T: serde::de::DeserializeOwned>(
@@ -372,10 +390,10 @@ async fn collector_post_json<B: serde::Serialize, T: serde::de::DeserializeOwned
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(12))
         .build()
-        .map_err(|e| format!("HTTP-Client-Fehler: {e}"))?;
+        .map_err(|e| format!("HTTP client error: {e}"))?;
     let url = format!("{base_url}{path}");
-    let body_json = serde_json::to_string(body)
-        .map_err(|e| format!("JSON-Serialisierung fehlgeschlagen: {e}"))?;
+    let body_json =
+        serde_json::to_string(body).map_err(|e| format!("JSON serialization failed: {e}"))?;
     let mut req = client
         .post(&url)
         .header("Content-Type", "application/json")
@@ -386,12 +404,12 @@ async fn collector_post_json<B: serde::Serialize, T: serde::de::DeserializeOwned
     let resp = req
         .send()
         .await
-        .map_err(|e| format!("NAS-Server nicht erreichbar ({url}): {e}"))?;
+        .map_err(|e| format!("NAS server unreachable ({url}): {e}"))?;
     let status = resp.status();
     let text = resp
         .text()
         .await
-        .map_err(|e| format!("Antwort vom NAS-Server ungültig: {e}"))?;
+        .map_err(|e| format!("Invalid response from NAS server: {e}"))?;
     if !status.is_success() {
         let detail = text.trim();
         return if detail.is_empty() {
@@ -400,8 +418,7 @@ async fn collector_post_json<B: serde::Serialize, T: serde::de::DeserializeOwned
             Err(format!("NAS-Server (HTTP {}): {detail}", status.as_u16()))
         };
     }
-    serde_json::from_str::<T>(&text)
-        .map_err(|e| format!("NAS-Server-JSON konnte nicht gelesen werden: {e}"))
+    serde_json::from_str::<T>(&text).map_err(|e| format!("Could not read NAS server JSON: {e}"))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -416,7 +433,7 @@ pub struct CollectorHealth {
 async fn test_collector_server(url: String, token: String) -> Result<CollectorHealth, String> {
     let base = url.trim().trim_end_matches('/');
     if base.is_empty() {
-        return Err("Bitte eine Server-URL angeben (z. B. http://192.168.178.10:8787).".into());
+        return Err("Enter a server URL (for example, http://192.168.178.10:8787).".into());
     }
     collector_get_json::<CollectorHealth>(base, token.trim(), "/api/health").await
 }
@@ -436,7 +453,7 @@ async fn get_throughput_history(
     state
         .throughput_store
         .query_history(range)
-        .map_err(|e| format!("Durchsatz-Verlauf konnte nicht geladen werden: {e}"))
+        .map_err(|e| format!("Could not load throughput history: {e}"))
 }
 
 #[tauri::command]
@@ -454,7 +471,7 @@ async fn get_volume_history(
     state
         .throughput_store
         .query_volume_history(range)
-        .map_err(|e| format!("Volumen-Statistik konnte nicht geladen werden: {e}"))
+        .map_err(|e| format!("Could not load usage statistics: {e}"))
 }
 
 #[tauri::command]
@@ -506,7 +523,7 @@ async fn get_device_presence(
     state
         .throughput_store
         .query_device_presence()
-        .map_err(|e| format!("Geräte-Anwesenheit konnte nicht geladen werden: {e}"))
+        .map_err(|e| format!("Could not load device presence: {e}"))
 }
 
 #[tauri::command]
@@ -517,11 +534,7 @@ async fn reconnect_internet(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn block_phone_number(
-    app: AppHandle,
-    number: String,
-    label: String,
-) -> Result<(), String> {
+async fn block_phone_number(app: AppHandle, number: String, label: String) -> Result<(), String> {
     let config = build_saved_config(&app)?;
     let client = Tr064Client::new(config).map_err(|e| e.to_string())?;
     client
@@ -535,6 +548,471 @@ async fn get_system_status(app: AppHandle) -> Result<SystemStatus, String> {
     let config = build_saved_config(&app)?;
     let client = Tr064Client::new(config).map_err(|e| e.to_string())?;
     client.get_system_status().await.map_err(|e| e.to_string())
+}
+
+const MIN_ROUTER_RESTART_INTERVAL_HOURS: u64 = 1;
+const MAX_ROUTER_RESTART_INTERVAL_HOURS: u64 = 8_760;
+
+#[tauri::command]
+fn get_router_restart_schedule(app: AppHandle) -> Result<RouterRestartSchedule, String> {
+    settings_store(&app)?
+        .load()
+        .map(|settings| settings.router_restart_schedule)
+        .map_err(|error| format!("Could not load restart schedule: {error}"))
+}
+
+#[tauri::command]
+fn save_router_restart_schedule(
+    app: AppHandle,
+    enabled: bool,
+    interval_hours: u64,
+) -> Result<RouterRestartSchedule, String> {
+    if !(MIN_ROUTER_RESTART_INTERVAL_HOURS..=MAX_ROUTER_RESTART_INTERVAL_HOURS)
+        .contains(&interval_hours)
+    {
+        return Err(format!(
+            "Choose an interval from {MIN_ROUTER_RESTART_INTERVAL_HOURS} to {MAX_ROUTER_RESTART_INTERVAL_HOURS} hours."
+        ));
+    }
+
+    let store = settings_store(&app)?;
+    let mut settings = store
+        .load()
+        .map_err(|error| format!("Could not load settings: {error}"))?;
+    if enabled {
+        let config = build_saved_config(&app)?;
+        if config.username.trim().is_empty() || config.password.is_empty() {
+            return Err(
+                "Save the FRITZ!Box username and password before enabling automatic restarts."
+                    .into(),
+            );
+        }
+    }
+
+    let now = unix_time_seconds();
+    let schedule = &mut settings.router_restart_schedule;
+    schedule.enabled = enabled;
+    schedule.interval_hours = interval_hours;
+    schedule.next_restart_at_unix = enabled.then_some(now + (interval_hours as i64 * 3_600));
+    schedule.last_error = None;
+    let updated_schedule = schedule.clone();
+    store
+        .save(&settings)
+        .map_err(|error| format!("Could not save restart schedule: {error}"))?;
+
+    Ok(updated_schedule)
+}
+
+fn unix_time_seconds() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+async fn load_dns_filter_snapshot(
+    client: &AhaClient,
+    sid: &str,
+) -> fritz_api::Result<DnsFilterSnapshot> {
+    let settings = client.get_dns_filter_with_sid(sid).await?;
+    let domains = client.get_dns_filter_domains_with_sid(sid).await?;
+    let domains = domains
+        .as_array()
+        .cloned()
+        .ok_or_else(|| FritzError::Xml("FRITZ!Box returned an invalid DNS domain list.".into()))?;
+    Ok(DnsFilterSnapshot { settings, domains })
+}
+
+#[tauri::command]
+async fn get_dns_filter(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<DnsFilterSnapshot, String> {
+    if let Some((base, token)) = load_live_proxy_config(&app) {
+        return collector_get_json(&base, &token, "/api/dnsfilter").await;
+    }
+    let config = build_saved_config(&app)?;
+    let client = AhaClient::new(config).map_err(|error| error.to_string())?;
+    let sid = get_or_login_aha_sid(&client, &state).await?;
+    match load_dns_filter_snapshot(&client, &sid).await {
+        Ok(snapshot) => Ok(snapshot),
+        Err(FritzError::AuthFailed(_)) => {
+            let (new_sid, _) = client.login().await.map_err(|error| error.to_string())?;
+            if let Ok(mut guard) = state.aha_sid.lock() {
+                *guard = Some(new_sid.clone());
+            }
+            load_dns_filter_snapshot(&client, &new_sid)
+                .await
+                .map_err(|error| error.to_string())
+        }
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+#[tauri::command]
+async fn set_dns_filter_enabled(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<(), String> {
+    if let Some((base, token)) = load_live_proxy_config(&app) {
+        #[derive(Serialize)]
+        struct Body {
+            enabled: bool,
+        }
+        return collector_post_json(&base, &token, "/api/dnsfilter/enabled", &Body { enabled })
+            .await;
+    }
+    let config = build_saved_config(&app)?;
+    let client = AhaClient::new(config).map_err(|error| error.to_string())?;
+    let sid = get_or_login_aha_sid(&client, &state).await?;
+    match client.set_dns_filter_enabled_with_sid(&sid, enabled).await {
+        Ok(()) => Ok(()),
+        Err(FritzError::AuthFailed(_)) => {
+            let (new_sid, _) = client.login().await.map_err(|error| error.to_string())?;
+            if let Ok(mut guard) = state.aha_sid.lock() {
+                *guard = Some(new_sid.clone());
+            }
+            client
+                .set_dns_filter_enabled_with_sid(&new_sid, enabled)
+                .await
+                .map_err(|error| error.to_string())
+        }
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+#[tauri::command]
+async fn set_dns_filter_auto_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+    interval_seconds: u64,
+) -> Result<(), String> {
+    if let Some((base, token)) = load_live_proxy_config(&app) {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Body {
+            enabled: bool,
+            interval_seconds: u64,
+        }
+        return collector_post_json(
+            &base,
+            &token,
+            "/api/dnsfilter/auto-update",
+            &Body {
+                enabled,
+                interval_seconds,
+            },
+        )
+        .await;
+    }
+    let config = build_saved_config(&app)?;
+    let client = AhaClient::new(config).map_err(|error| error.to_string())?;
+    let sid = get_or_login_aha_sid(&client, &state).await?;
+    match client
+        .set_dns_filter_auto_update_with_sid(&sid, enabled, interval_seconds)
+        .await
+    {
+        Ok(()) => Ok(()),
+        Err(FritzError::AuthFailed(_)) => {
+            let (new_sid, _) = client.login().await.map_err(|error| error.to_string())?;
+            if let Ok(mut guard) = state.aha_sid.lock() {
+                *guard = Some(new_sid.clone());
+            }
+            client
+                .set_dns_filter_auto_update_with_sid(&new_sid, enabled, interval_seconds)
+                .await
+                .map_err(|error| error.to_string())
+        }
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+#[tauri::command]
+async fn upsert_dns_filter_domain(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    domain: String,
+    action: String,
+    comment: String,
+) -> Result<(), String> {
+    if let Some((base, token)) = load_live_proxy_config(&app) {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Body<'a> {
+            domain: &'a str,
+            action: &'a str,
+            comment: &'a str,
+        }
+        return collector_post_json(
+            &base,
+            &token,
+            "/api/dnsfilter/domains",
+            &Body {
+                domain: &domain,
+                action: &action,
+                comment: &comment,
+            },
+        )
+        .await;
+    }
+    let config = build_saved_config(&app)?;
+    let client = AhaClient::new(config).map_err(|error| error.to_string())?;
+    let sid = get_or_login_aha_sid(&client, &state).await?;
+    match client
+        .upsert_dns_filter_domain_with_sid(&sid, &domain, &action, &comment)
+        .await
+    {
+        Ok(()) => Ok(()),
+        Err(FritzError::AuthFailed(_)) => {
+            let (new_sid, _) = client.login().await.map_err(|error| error.to_string())?;
+            if let Ok(mut guard) = state.aha_sid.lock() {
+                *guard = Some(new_sid.clone());
+            }
+            client
+                .upsert_dns_filter_domain_with_sid(&new_sid, &domain, &action, &comment)
+                .await
+                .map_err(|error| error.to_string())
+        }
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+#[tauri::command]
+async fn remove_dns_filter_domain(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    uid: String,
+) -> Result<(), String> {
+    if let Some((base, token)) = load_live_proxy_config(&app) {
+        #[derive(Serialize)]
+        struct Body<'a> {
+            uid: &'a str,
+        }
+        return collector_post_json(
+            &base,
+            &token,
+            "/api/dnsfilter/domains/remove",
+            &Body { uid: &uid },
+        )
+        .await;
+    }
+    let config = build_saved_config(&app)?;
+    let client = AhaClient::new(config).map_err(|error| error.to_string())?;
+    let sid = get_or_login_aha_sid(&client, &state).await?;
+    match client.remove_dns_filter_domain_with_sid(&sid, &uid).await {
+        Ok(()) => Ok(()),
+        Err(FritzError::AuthFailed(_)) => {
+            let (new_sid, _) = client.login().await.map_err(|error| error.to_string())?;
+            if let Ok(mut guard) = state.aha_sid.lock() {
+                *guard = Some(new_sid.clone());
+            }
+            client
+                .remove_dns_filter_domain_with_sid(&new_sid, &uid)
+                .await
+                .map_err(|error| error.to_string())
+        }
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+#[tauri::command]
+async fn create_dns_filter_list(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    name: String,
+    url: String,
+) -> Result<String, String> {
+    if let Some((base, token)) = load_live_proxy_config(&app) {
+        #[derive(Serialize)]
+        struct Body<'a> {
+            name: &'a str,
+            url: &'a str,
+        }
+        return collector_post_json(
+            &base,
+            &token,
+            "/api/dnsfilter/lists",
+            &Body { name: &name, url: &url },
+        )
+        .await;
+    }
+    let config = build_saved_config(&app)?;
+    let client = AhaClient::new(config).map_err(|error| error.to_string())?;
+    let sid = get_or_login_aha_sid(&client, &state).await?;
+    match client.create_dns_filter_list_with_sid(&sid, &name, &url).await {
+        Ok(uid) => Ok(uid),
+        Err(FritzError::AuthFailed(_)) => {
+            let (new_sid, _) = client.login().await.map_err(|error| error.to_string())?;
+            if let Ok(mut guard) = state.aha_sid.lock() {
+                *guard = Some(new_sid.clone());
+            }
+            client
+                .create_dns_filter_list_with_sid(&new_sid, &name, &url)
+                .await
+                .map_err(|error| error.to_string())
+        }
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+#[tauri::command]
+async fn update_dns_filter_list(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    uid: String,
+    name: String,
+    url: String,
+) -> Result<(), String> {
+    if let Some((base, token)) = load_live_proxy_config(&app) {
+        #[derive(Serialize)]
+        struct Body<'a> {
+            uid: &'a str,
+            name: &'a str,
+            url: &'a str,
+        }
+        return collector_post_json(
+            &base,
+            &token,
+            "/api/dnsfilter/lists/update",
+            &Body { uid: &uid, name: &name, url: &url },
+        )
+        .await;
+    }
+    let config = build_saved_config(&app)?;
+    let client = AhaClient::new(config).map_err(|error| error.to_string())?;
+    let sid = get_or_login_aha_sid(&client, &state).await?;
+    match client.update_dns_filter_list_with_sid(&sid, &uid, &name, &url).await {
+        Ok(()) => Ok(()),
+        Err(FritzError::AuthFailed(_)) => {
+            let (new_sid, _) = client.login().await.map_err(|error| error.to_string())?;
+            if let Ok(mut guard) = state.aha_sid.lock() {
+                *guard = Some(new_sid.clone());
+            }
+            client
+                .update_dns_filter_list_with_sid(&new_sid, &uid, &name, &url)
+                .await
+                .map_err(|error| error.to_string())
+        }
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+#[tauri::command]
+async fn set_dns_filter_list_enabled(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    uid: String,
+    enabled: bool,
+) -> Result<(), String> {
+    if let Some((base, token)) = load_live_proxy_config(&app) {
+        #[derive(Serialize)]
+        struct Body<'a> {
+            uid: &'a str,
+            enabled: bool,
+        }
+        return collector_post_json(
+            &base,
+            &token,
+            "/api/dnsfilter/lists/enabled",
+            &Body { uid: &uid, enabled },
+        )
+        .await;
+    }
+    let config = build_saved_config(&app)?;
+    let client = AhaClient::new(config).map_err(|error| error.to_string())?;
+    let sid = get_or_login_aha_sid(&client, &state).await?;
+    match client
+        .set_dns_filter_list_enabled_with_sid(&sid, &uid, enabled)
+        .await
+    {
+        Ok(()) => Ok(()),
+        Err(FritzError::AuthFailed(_)) => {
+            let (new_sid, _) = client.login().await.map_err(|error| error.to_string())?;
+            if let Ok(mut guard) = state.aha_sid.lock() {
+                *guard = Some(new_sid.clone());
+            }
+            client
+                .set_dns_filter_list_enabled_with_sid(&new_sid, &uid, enabled)
+                .await
+                .map_err(|error| error.to_string())
+        }
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+#[tauri::command]
+async fn remove_dns_filter_list(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    uid: String,
+) -> Result<(), String> {
+    if let Some((base, token)) = load_live_proxy_config(&app) {
+        #[derive(Serialize)]
+        struct Body<'a> {
+            uid: &'a str,
+        }
+        return collector_post_json(
+            &base,
+            &token,
+            "/api/dnsfilter/lists/remove",
+            &Body { uid: &uid },
+        )
+        .await;
+    }
+    let config = build_saved_config(&app)?;
+    let client = AhaClient::new(config).map_err(|error| error.to_string())?;
+    let sid = get_or_login_aha_sid(&client, &state).await?;
+    match client.remove_dns_filter_list_with_sid(&sid, &uid).await {
+        Ok(()) => Ok(()),
+        Err(FritzError::AuthFailed(_)) => {
+            let (new_sid, _) = client.login().await.map_err(|error| error.to_string())?;
+            if let Ok(mut guard) = state.aha_sid.lock() {
+                *guard = Some(new_sid.clone());
+            }
+            client
+                .remove_dns_filter_list_with_sid(&new_sid, &uid)
+                .await
+                .map_err(|error| error.to_string())
+        }
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn open_with_default_browser(url: &str) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    let mut command = std::process::Command::new("rundll32");
+    #[cfg(target_os = "windows")]
+    command.args(["url.dll,FileProtocolHandler", url]);
+
+    #[cfg(target_os = "macos")]
+    let mut command = std::process::Command::new("open");
+    #[cfg(target_os = "macos")]
+    command.arg(url);
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let mut command = std::process::Command::new("xdg-open");
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    command.arg(url);
+
+    command
+        .spawn()
+        .map_err(|error| format!("Could not open the FRITZ!Box page: {error}"))?;
+    Ok(())
+}
+
+/// Opens the FRITZ!Box web interface in the system's default browser.
+#[tauri::command]
+fn open_router_page(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    if trimmed.is_empty()
+        || !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
+        return Err(
+            "The FRITZ!Box address must start with http:// or https://.".into(),
+        );
+    }
+    open_with_default_browser(&trimmed)
 }
 
 async fn get_or_login_aha_sid(client: &AhaClient, state: &AppState) -> Result<String, String> {
@@ -671,7 +1149,7 @@ async fn get_smart_home_history(
     state
         .throughput_store
         .query_smarthome_history(&ain, range)
-        .map_err(|e| format!("Smart-Home-Verlauf konnte nicht geladen werden: {e}"))
+        .map_err(|e| format!("Could not load smart home history: {e}"))
 }
 
 #[tauri::command]
@@ -721,7 +1199,7 @@ async fn get_dsl_history(
     state
         .throughput_store
         .query_dsl_history(range)
-        .map_err(|e| format!("DSL-Verlauf konnte nicht geladen werden: {e}"))
+        .map_err(|e| format!("Could not load DSL history: {e}"))
 }
 
 #[tauri::command]
@@ -742,10 +1220,7 @@ async fn set_smart_home_switch(
             &base,
             &token,
             "/api/smarthome/switch",
-            &Body {
-                ain: &ain,
-                turn_on,
-            },
+            &Body { ain: &ain, turn_on },
         )
         .await;
     }
@@ -895,7 +1370,10 @@ fn render_qr_svg(payload: &str) -> Option<String> {
 async fn get_wlan_networks(app: AppHandle) -> Result<Vec<WlanNetworkView>, String> {
     let config = build_saved_config(&app)?;
     let client = Tr064Client::new(config).map_err(|e| e.to_string())?;
-    let list = client.get_wlan_networks().await.map_err(|e| e.to_string())?;
+    let list = client
+        .get_wlan_networks()
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(list
         .into_iter()
         .map(|info| {
@@ -917,7 +1395,10 @@ async fn set_wlan_enabled(
         .set_wlan_enabled(service_index, enabled)
         .await
         .map_err(|e| e.to_string())?;
-    let list = client.get_wlan_networks().await.map_err(|e| e.to_string())?;
+    let list = client
+        .get_wlan_networks()
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(list
         .into_iter()
         .map(|info| {
@@ -934,7 +1415,7 @@ fn get_autostart_enabled(app: AppHandle) -> Result<bool, String> {
     }
     app.autolaunch()
         .is_enabled()
-        .map_err(|e| format!("Autostart-Status konnte nicht gelesen werden: {e}"))
+        .map_err(|e| format!("Could not read auto-start status: {e}"))
 }
 
 #[tauri::command]
@@ -942,7 +1423,7 @@ fn set_autostart_enabled(app: AppHandle, enabled: bool) -> Result<bool, String> 
     #[cfg(debug_assertions)]
     if enabled {
         return Err(
-            "Autostart ist in der Entwicklungsversion (Debug-Build) deaktiviert, damit beim Systemstart nicht die Dev-Binary ohne Vite-Server gestartet wird. Bitte in der installierten Release-Version aktivieren."
+            "Auto-start is disabled in development builds to prevent launching the development binary without the Vite server at system startup. Enable it in the installed release version."
                 .into(),
         );
     }
@@ -963,14 +1444,14 @@ fn set_autostart_enabled(app: AppHandle, enabled: bool) -> Result<bool, String> 
                 Err(_) => {
                     manager
                         .enable()
-                        .map_err(|e| format!("Autostart konnte nicht aktiviert werden: {e}"))?;
+                        .map_err(|e| format!("Could not enable auto-start: {e}"))?;
                 }
             }
         } else {
             let _ = app_monitor::disable_elevated_autostart();
             manager
                 .enable()
-                .map_err(|e| format!("Autostart konnte nicht aktiviert werden: {e}"))?;
+                .map_err(|e| format!("Could not enable auto-start: {e}"))?;
         }
     } else {
         let _ = manager.disable();
@@ -986,11 +1467,11 @@ fn set_start_as_admin(app: AppHandle, enabled: bool) -> Result<bool, String> {
     let store = settings_store(&app)?;
     let mut settings = store
         .load()
-        .map_err(|e| format!("Einstellungen konnten nicht geladen werden: {e}"))?;
+        .map_err(|e| format!("Could not load settings: {e}"))?;
     settings.start_as_admin = enabled;
     store
         .save(&settings)
-        .map_err(|e| format!("Einstellungen konnten nicht gespeichert werden: {e}"))?;
+        .map_err(|e| format!("Could not save settings: {e}"))?;
 
     #[cfg(all(target_os = "windows", not(debug_assertions)))]
     {
@@ -1022,12 +1503,14 @@ async fn get_device_log(app: AppHandle) -> Result<Vec<DeviceLogEntry>, String> {
 fn sanitize_dial_target(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Err("Bitte eine Rufnummer angeben.".into());
+        return Err("Enter a phone number.".into());
     }
     let cleaned: String = if trimmed.contains('@') {
         trimmed
             .chars()
-            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '*' | '#' | '@' | '.' | '-' | '_'))
+            .filter(|c| {
+                c.is_ascii_alphanumeric() || matches!(c, '+' | '*' | '#' | '@' | '.' | '-' | '_')
+            })
             .collect()
     } else {
         trimmed
@@ -1037,7 +1520,7 @@ fn sanitize_dial_target(raw: &str) -> Result<String, String> {
     };
 
     if cleaned.is_empty() || cleaned.len() > 128 {
-        return Err("Ungültige Rufnummer oder SIP-Adresse.".into());
+        return Err("Invalid phone number or SIP address.".into());
     }
     Ok(cleaned)
 }
@@ -1061,19 +1544,19 @@ fn launch_dialer_uri(scheme: &str, target: &str) -> Result<(), String> {
 
     spawn_res
         .map(|_| ())
-        .map_err(|e| format!("URI-Handler ({normalized_scheme}:) konnte nicht gestartet werden: {e}"))
+        .map_err(|e| format!("Could not launch URI handler ({normalized_scheme}:) {e}"))
 }
 
 fn launch_dialer_exe(exe_path: &str, target: &str) -> Result<(), String> {
     let path = std::path::Path::new(exe_path);
     if !path.is_file() {
-        return Err(format!("SIP-Client wurde nicht gefunden: {exe_path}"));
+        return Err(format!("SIP client not found: {exe_path}"));
     }
     std::process::Command::new(path)
         .arg(target)
         .spawn()
         .map(|_| ())
-        .map_err(|e| format!("SIP-Client konnte nicht gestartet werden: {e}"))
+        .map_err(|e| format!("Could not launch SIP client: {e}"))
 }
 
 #[tauri::command]
@@ -1081,14 +1564,13 @@ fn dial_number(app: AppHandle, number: String) -> Result<String, String> {
     let target = sanitize_dial_target(&number)?;
     let settings = settings_store(&app)?
         .load()
-        .map_err(|e| format!("Einstellungen konnten nicht geladen werden: {e}"))?;
+        .map_err(|e| format!("Could not load settings: {e}"))?;
 
     let exe = settings.dialer_exe_path.trim();
     if settings.dialer_mode == "executable" {
         if exe.is_empty() {
             return Err(
-                "Kein Programmpfad für den SIP-Client hinterlegt (siehe Verbindung -> SIP-Client)."
-                    .into(),
+                "No SIP client program path configured (see Connection -> SIP client).".into(),
             );
         }
         launch_dialer_exe(exe, &target)?;
@@ -1096,11 +1578,14 @@ fn dial_number(app: AppHandle, number: String) -> Result<String, String> {
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("SIP-Client");
-        return Ok(format!("{target} an {exe_name} übergeben."));
+        return Ok(format!("Sent {target} to {exe_name}."));
     }
 
     match launch_dialer_uri(&settings.dialer_scheme, &target) {
-        Ok(()) => Ok(format!("{}:{} an System-Handler übergeben.", settings.dialer_scheme, target)),
+        Ok(()) => Ok(format!(
+            "Sent {}:{} to the system handler.",
+            settings.dialer_scheme, target
+        )),
         Err(uri_err) => {
             if !exe.is_empty() {
                 launch_dialer_exe(exe, &target)?;
@@ -1108,7 +1593,7 @@ fn dial_number(app: AppHandle, number: String) -> Result<String, String> {
                     .file_name()
                     .and_then(|n| n.to_str())
                     .unwrap_or("SIP-Client");
-                Ok(format!("{target} per Fallback an {exe_name} übergeben."))
+                Ok(format!("Sent {target} to {exe_name} using the fallback."))
             } else {
                 Err(uri_err)
             }
@@ -1121,9 +1606,9 @@ fn send_test_notification(app: AppHandle) -> Result<(), String> {
     app.notification()
         .builder()
         .title("FritzBoxApp")
-        .body("Desktop-Benachrichtigungen sind aktiv.")
+        .body("Desktop notifications are enabled.")
         .show()
-        .map_err(|e| format!("Benachrichtigung konnte nicht gesendet werden: {e}"))
+        .map_err(|e| format!("Could not send notification: {e}"))
 }
 
 #[tauri::command]
@@ -1139,7 +1624,7 @@ fn get_app_usage_history(
     state
         .throughput_store
         .query_app_usage(range)
-        .map_err(|e| format!("App-Datenverbrauch konnte nicht geladen werden: {e}"))
+        .map_err(|e| format!("Could not load app data usage: {e}"))
 }
 
 #[tauri::command]
@@ -1150,7 +1635,7 @@ fn get_app_change_events(
     state
         .throughput_store
         .query_app_change_events(limit.unwrap_or(200))
-        .map_err(|e| format!("Änderungsprotokoll konnte nicht geladen werden: {e}"))
+        .map_err(|e| format!("Could not load change log: {e}"))
 }
 
 #[tauri::command]
@@ -1158,7 +1643,7 @@ fn acknowledge_app_change_event(id: i64, state: State<'_, AppState>) -> Result<(
     state
         .throughput_store
         .acknowledge_app_change_event(id)
-        .map_err(|e| format!("Ereignis konnte nicht bestätigt werden: {e}"))
+        .map_err(|e| format!("Could not acknowledge event: {e}"))
 }
 
 #[tauri::command]
@@ -1166,7 +1651,7 @@ fn acknowledge_all_app_change_events(state: State<'_, AppState>) -> Result<(), S
     state
         .throughput_store
         .acknowledge_all_app_change_events()
-        .map_err(|e| format!("Ereignisse konnten nicht bestätigt werden: {e}"))
+        .map_err(|e| format!("Could not acknowledge events: {e}"))
 }
 
 #[tauri::command]
@@ -1174,7 +1659,7 @@ fn get_app_fingerprints(state: State<'_, AppState>) -> Result<Vec<AppFingerprint
     state
         .throughput_store
         .query_app_fingerprints()
-        .map_err(|e| format!("Anwendungsliste konnte nicht geladen werden: {e}"))
+        .map_err(|e| format!("Could not load application list: {e}"))
 }
 
 #[tauri::command]
@@ -1194,10 +1679,15 @@ fn show_main_window(app: &AppHandle) {
 }
 
 fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
-    let open_item = MenuItem::with_id(app, "open", "FritzBoxApp öffnen", true, None::<&str>)?;
-    let reconnect_item =
-        MenuItem::with_id(app, "reconnect", "Neue IP anfordern (Reconnect)", true, None::<&str>)?;
-    let quit_item = MenuItem::with_id(app, "quit", "Beenden", true, None::<&str>)?;
+    let open_item = MenuItem::with_id(app, "open", "Open FritzBoxApp", true, None::<&str>)?;
+    let reconnect_item = MenuItem::with_id(
+        app,
+        "reconnect",
+        "Request a new IP address",
+        true,
+        None::<&str>,
+    )?;
+    let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open_item, &reconnect_item, &quit_item])?;
 
     let mut builder = TrayIconBuilder::with_id("main-tray")
@@ -1212,8 +1702,8 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                     if let Ok(config) = build_saved_config(&handle) {
                         if let Ok(client) = Tr064Client::new(config) {
                             let body = match client.reconnect_internet().await {
-                                Ok(_) => "Internet-Reconnect ausgelöst. Neue IP wird angefordert.",
-                                Err(_) => "Reconnect konnte nicht ausgelöst werden.",
+                                Ok(_) => "Internet reconnect started. Requesting a new IP address.",
+                                Err(_) => "Could not start reconnect.",
                             };
                             let _ = handle
                                 .notification()
@@ -1247,9 +1737,106 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+fn spawn_router_restart_scheduler(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(30));
+        let mut checked_startup_schedule = false;
+        loop {
+            interval.tick().await;
+
+            let Ok(store) = settings_store(&app) else {
+                continue;
+            };
+            let Ok(mut settings) = store.load() else {
+                continue;
+            };
+            let schedule = &mut settings.router_restart_schedule;
+            if !schedule.enabled {
+                continue;
+            }
+
+            let now = unix_time_seconds();
+            let interval_seconds = (schedule.interval_hours.clamp(
+                MIN_ROUTER_RESTART_INTERVAL_HOURS,
+                MAX_ROUTER_RESTART_INTERVAL_HOURS,
+            ) as i64)
+                * 3_600;
+            if !checked_startup_schedule {
+                checked_startup_schedule = true;
+                if schedule
+                    .next_restart_at_unix
+                    .is_some_and(|next_restart| next_restart <= now)
+                {
+                    // A missed restart is skipped. Never reboot immediately just because the
+                    // app was closed when the scheduled time passed.
+                    schedule.next_restart_at_unix = Some(now + interval_seconds);
+                    let _ = store.save(&settings);
+                    continue;
+                }
+            }
+            let Some(next_restart) = schedule.next_restart_at_unix else {
+                schedule.next_restart_at_unix = Some(now + interval_seconds);
+                let _ = store.save(&settings);
+                continue;
+            };
+            if now < next_restart {
+                continue;
+            }
+
+            // Move the deadline before the network call so a timeout or app restart cannot
+            // cause repeated reboot requests every scheduler tick.
+            schedule.next_restart_at_unix = Some(now + interval_seconds);
+            schedule.last_attempt_at_unix = Some(now);
+            schedule.last_error = None;
+            if store.save(&settings).is_err() {
+                continue;
+            }
+
+            let result = async {
+                let config = build_saved_config(&app)?;
+                let client = Tr064Client::new(config).map_err(|error| error.to_string())?;
+                client
+                    .reboot_router()
+                    .await
+                    .map_err(|error| error.to_string())
+            }
+            .await;
+
+            let Ok(mut latest_settings) = store.load() else {
+                continue;
+            };
+            let latest_schedule = &mut latest_settings.router_restart_schedule;
+            let notification_body = match result {
+                Ok(()) => {
+                    latest_schedule.last_success_at_unix = Some(now);
+                    latest_schedule.last_error = None;
+                    "The restart request was accepted. Network access will be interrupted while the FRITZ!Box restarts.".to_string()
+                }
+                Err(error) => {
+                    latest_schedule.last_error = Some(error.clone());
+                    format!("The automatic restart could not be confirmed: {error}")
+                }
+            };
+            let restart_snapshot = latest_schedule.clone();
+            let notify = latest_settings.desktop_notifications;
+            let _ = store.save(&latest_settings);
+            let _ = app.emit("router-restart-schedule-updated", restart_snapshot);
+
+            if notify {
+                let _ = app
+                    .notification()
+                    .builder()
+                    .title("Automatic FRITZ!Box restart")
+                    .body(notification_body)
+                    .show();
+            }
+        }
+    });
+}
+
 fn format_mbit_tooltip(bytes_per_sec: u64) -> String {
     let mbit = (bytes_per_sec as f64 * 8.0) / 1_000_000.0;
-    format!("{mbit:.1} Mbit/s").replace('.', ",")
+    format!("{mbit:.1} Mbit/s")
 }
 
 fn spawn_throughput_poller(app: AppHandle, store: Arc<ThroughputStore>) {
@@ -1354,7 +1941,7 @@ fn spawn_hosts_poller(app: AppHandle, store: Arc<ThroughputStore>) {
                                     "{} ({}) · {}",
                                     dev.name,
                                     if dev.ip_address.is_empty() {
-                                        "Keine IP"
+                                        "No IP address"
                                     } else {
                                         &dev.ip_address
                                     },
@@ -1363,7 +1950,7 @@ fn spawn_hosts_poller(app: AppHandle, store: Arc<ThroughputStore>) {
                                 let _ = app
                                     .notification()
                                     .builder()
-                                    .title("Neues Gerät im Heimnetz")
+                                    .title("New device on the home network")
                                     .body(body)
                                     .show();
                             }
@@ -1395,7 +1982,11 @@ fn spawn_callmonitor_listener(app: AppHandle, status: Arc<Mutex<CallMonitorStatu
                 .unwrap_or_default();
 
             if host.is_empty() {
-                update_status(false, String::new(), Some("Keine FRITZ!Box konfiguriert.".into()));
+                update_status(
+                    false,
+                    String::new(),
+                    Some("No FRITZ!Box configured.".into()),
+                );
                 tokio::time::sleep(Duration::from_secs(10)).await;
                 continue;
             }
@@ -1414,15 +2005,15 @@ fn spawn_callmonitor_listener(app: AppHandle, status: Arc<Mutex<CallMonitorStatu
                                     .unwrap_or(true);
                                 if notify_enabled {
                                     let caller =
-                                        ev.caller.as_deref().unwrap_or("Unbekannte Rufnummer");
+                                        ev.caller.as_deref().unwrap_or("Unknown caller ID");
                                     let body = match ev.called.as_deref() {
-                                        Some(called) => format!("Anruf von {caller} an {called}"),
-                                        None => format!("Anruf von {caller}"),
+                                        Some(called) => format!("Call from {caller} to {called}"),
+                                        None => format!("Call from {caller}"),
                                     };
                                     let _ = app
                                         .notification()
                                         .builder()
-                                        .title("Eingehender Anruf")
+                                        .title("Incoming call")
                                         .body(body)
                                         .show();
                                 }
@@ -1433,7 +2024,7 @@ fn spawn_callmonitor_listener(app: AppHandle, status: Arc<Mutex<CallMonitorStatu
                     update_status(
                         false,
                         host,
-                        Some("CallMonitor-Verbindung getrennt. Verbinde neu...".into()),
+                        Some("CallMonitor disconnected. Reconnecting...".into()),
                     );
                 }
                 Ok(Err(err)) => {
@@ -1441,7 +2032,7 @@ fn spawn_callmonitor_listener(app: AppHandle, status: Arc<Mutex<CallMonitorStatu
                         false,
                         host,
                         Some(format!(
-                            "Port 1012 nicht erreichbar ({err}). Falls noch nicht aktiv: #96*5* am Telefon wählen."
+                            "Port 1012 is unreachable ({err}). If not already enabled, dial #96*5* on a connected phone."
                         )),
                     );
                 }
@@ -1450,7 +2041,7 @@ fn spawn_callmonitor_listener(app: AppHandle, status: Arc<Mutex<CallMonitorStatu
                         false,
                         host,
                         Some(
-                            "Zeitüberschreitung bei Port 1012. Falls noch nicht aktiv: #96*5* am Telefon wählen."
+                            "Connection to port 1012 timed out. If not already enabled, dial #96*5* on a connected phone."
                                 .into(),
                         ),
                     );
@@ -1485,7 +2076,7 @@ fn spawn_app_monitor_poller(
                     for ev in changes {
                         let _ = app.emit("app-change-event", &ev);
                         if notify_enabled {
-                            let title = format!("Anwendung geändert: {}", ev.app_name);
+                            let title = format!("Application changed: {}", ev.app_name);
                             let _ = app
                                 .notification()
                                 .builder()
@@ -1537,10 +2128,9 @@ pub fn run() {
             let app_data_dir = app
                 .path()
                 .app_data_dir()
-                .expect("App-Datenverzeichnis nicht verfügbar");
+                .expect("App data directory unavailable");
             let throughput_store = Arc::new(
-                ThroughputStore::open(&app_data_dir)
-                    .expect("SQLite-Datenbank konnte nicht geöffnet werden"),
+                ThroughputStore::open(&app_data_dir).expect("Could not open SQLite database"),
             );
             let callmonitor_status = Arc::new(Mutex::new(CallMonitorStatus {
                 connected: false,
@@ -1557,6 +2147,7 @@ pub fn run() {
             });
 
             setup_tray(app.handle())?;
+            spawn_router_restart_scheduler(app.handle().clone());
             spawn_throughput_poller(app.handle().clone(), Arc::clone(&throughput_store));
             spawn_hosts_poller(app.handle().clone(), Arc::clone(&throughput_store));
             spawn_callmonitor_listener(app.handle().clone(), callmonitor_status);
@@ -1594,6 +2185,16 @@ pub fn run() {
             reconnect_internet,
             block_phone_number,
             get_system_status,
+            get_dns_filter,
+            set_dns_filter_enabled,
+            set_dns_filter_auto_update,
+            upsert_dns_filter_domain,
+            remove_dns_filter_domain,
+            create_dns_filter_list,
+            update_dns_filter_list,
+            set_dns_filter_list_enabled,
+            remove_dns_filter_list,
+            open_router_page,
             get_smart_home_devices,
             set_smart_home_switch,
             set_smart_home_target_temp,
@@ -1613,6 +2214,8 @@ pub fn run() {
             set_autostart_enabled,
             set_start_as_admin,
             get_device_log,
+            get_router_restart_schedule,
+            save_router_restart_schedule,
             dial_number,
             send_test_notification,
             get_app_monitor_snapshot,
@@ -1624,7 +2227,7 @@ pub fn run() {
             restart_as_administrator,
         ])
         .build(tauri::generate_context!())
-        .expect("Fehler beim Initialisieren von FritzBoxApp");
+        .expect("Failed to initialize FritzBoxApp");
 
     app.run(|_app_handle, event| {
         if let tauri::RunEvent::Exit = event {

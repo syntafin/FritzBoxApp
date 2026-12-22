@@ -44,7 +44,7 @@ impl Tr064Client {
 
         if raw_list.is_empty() {
             return Err(FritzError::Xml(
-                "Keine WLAN-Konfiguration auf der FRITZ!Box gefunden.".into(),
+                "No Wi-Fi configuration was found on the FRITZ!Box.".into(),
             ));
         }
 
@@ -54,16 +54,17 @@ impl Tr064Client {
         for (idx, info_xml, keys_xml) in raw_list {
             let is_guest = max_idx >= 2 && idx == max_idx;
             let label = if is_guest {
-                "Gäste-WLAN".to_string()
+                "Guest Wi-Fi".to_string()
             } else if idx == 1 {
-                "WLAN (2,4 GHz)".to_string()
+                "Wi-Fi (2.4 GHz)".to_string()
             } else if idx == 2 {
-                "WLAN (5 GHz)".to_string()
+                "Wi-Fi (5 GHz)".to_string()
             } else {
-                format!("WLAN ({idx})")
+                format!("Wi-Fi ({idx})")
             };
 
-            if let Ok(net) = parse_wlan_network(idx, label, is_guest, &info_xml, keys_xml.as_deref())
+            if let Ok(net) =
+                parse_wlan_network(idx, label, is_guest, &info_xml, keys_xml.as_deref())
             {
                 networks.push(net);
             }
@@ -76,7 +77,7 @@ impl Tr064Client {
     pub async fn set_wlan_enabled(&self, service_index: u8, enabled: bool) -> Result<()> {
         if !(1..=4).contains(&service_index) {
             return Err(FritzError::InvalidConfig(
-                "Ungültiger WLAN-Service-Index.".into(),
+                "Invalid WLAN service index.".into(),
             ));
         }
         let control_path = format!("/upnp/control/wlanconfig{service_index}");
@@ -127,7 +128,7 @@ fn parse_wlan_network(
         .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
         .unwrap_or(false);
     let ssid = find_tag(info_xml, "NewSSID")
-        .ok_or_else(|| FritzError::Xml("NewSSID fehlt in der WLAN-Antwort.".into()))?;
+        .ok_or_else(|| FritzError::Xml("NewSSID is missing from the WLAN response.".into()))?;
     let channel = find_tag(info_xml, "NewChannel").filter(|c| c != "0");
 
     let passphrase = keys_xml.and_then(|xml| {
@@ -165,7 +166,7 @@ mod tests {
             <NewKeyPassphrase>geheim;123</NewKeyPassphrase>
           </u:GetSecurityKeysResponse></s:Body></s:Envelope>"#;
 
-        let info = parse_wlan_network(3, "Gäste-WLAN".into(), true, info_xml, Some(keys_xml))
+        let info = parse_wlan_network(3, "Guest Wi-Fi".into(), true, info_xml, Some(keys_xml))
             .expect("parses wlan");
         assert!(info.enabled);
         assert!(info.is_guest);

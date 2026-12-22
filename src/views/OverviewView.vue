@@ -104,19 +104,19 @@ const recentCalls = computed(() => telephony.calls.slice(0, 5));
 function callTypeLabel(call: CallEntry): { label: string; cls: string } {
   switch (call.callType) {
     case "incoming":
-      return { label: "Eingehend", cls: "ok" };
+      return { label: "Incoming", cls: "ok" };
     case "missed":
-      return { label: "Verpasst", cls: "error" };
+      return { label: "Missed", cls: "error" };
     case "outgoing":
-      return { label: "Ausgehend", cls: "neutral" };
+      return { label: "Outgoing", cls: "neutral" };
     case "active_incoming":
-      return { label: "Aktiv (ein)", cls: "warn" };
+      return { label: "Active (incoming)", cls: "warn" };
     case "active_outgoing":
-      return { label: "Aktiv (aus)", cls: "warn" };
+      return { label: "Active (outgoing)", cls: "warn" };
     case "rejected":
-      return { label: "Abgewiesen", cls: "warn" };
+      return { label: "Rejected", cls: "warn" };
     default:
-      return { label: "Anruf", cls: "neutral" };
+      return { label: "Call", cls: "neutral" };
   }
 }
 
@@ -125,17 +125,17 @@ function displayCallParty(call: CallEntry): string {
   const number = isOutgoing ? call.called : call.caller;
   if (call.name) return call.name;
   const resolved = telephony.resolveContactName(number);
-  return resolved || number || "Unbekannt";
+  return resolved || number || "Unknown";
 }
 
 function formatTemp(val: number | null): string {
   if (val === null) return "–";
-  return `${val.toFixed(1).replace(".", ",")} °C`;
+  return `${val.toFixed(1)} °C`;
 }
 
 function formatWatts(val: number | null): string {
   if (val === null) return "–";
-  return `${val.toFixed(1).replace(".", ",")} W`;
+  return `${val.toFixed(1)} W`;
 }
 </script>
 
@@ -143,11 +143,11 @@ function formatWatts(val: number | null): string {
   <div>
     <header class="view-header">
       <div>
-        <h1>Übersicht</h1>
-        <p>Live-Status von Internet, Smart Home, Telefonie und Heimnetz auf einen Blick.</p>
+        <h1>Overview</h1>
+        <p>Live status of internet, smart home, telephony, and your home network at a glance.</p>
       </div>
       <button type="button" :disabled="refreshing" @click="refreshAll">
-        {{ refreshing ? "Aktualisiert..." : "Alles aktualisieren" }}
+        {{ refreshing ? "Refreshing..." : "Refresh all" }}
       </button>
     </header>
 
@@ -155,11 +155,11 @@ function formatWatts(val: number | null): string {
     <section
       v-if="telephony.activeCalls.length > 0"
       class="panel overview-live-calls"
-      aria-label="Laufende Telefonate"
+      aria-label="Active calls"
     >
       <div class="panel-header">
-        <h2>Laufende Telefonate</h2>
-        <span class="status-tag warn">{{ telephony.activeCalls.length }} aktiv</span>
+        <h2>Active calls</h2>
+        <span class="status-tag warn">{{ telephony.activeCalls.length }} active</span>
       </div>
       <div class="overview-list">
         <div
@@ -175,8 +175,8 @@ function formatWatts(val: number | null): string {
           </div>
           <div class="overview-row-right">
             <span class="status-tag" :class="call.state === 'connected' ? 'ok' : 'warn'">
-              {{ call.direction === "incoming" ? "Eingehend" : "Ausgehend" }} ·
-              {{ call.state === "connected" ? "Verbunden" : "Klingelt" }}
+              {{ call.direction === "incoming" ? "Incoming" : "Outgoing" }} ·
+              {{ call.state === "connected" ? "Connected" : "Ringing" }}
             </span>
           </div>
         </div>
@@ -195,7 +195,7 @@ function formatWatts(val: number | null): string {
           >
             {{ fritz.internet.connected ? "Online" : fritz.internet.connectionStatus }}
           </span>
-          <span v-else class="status-tag neutral">Lädt...</span>
+          <span v-else class="status-tag neutral">Loading...</span>
         </div>
         <div class="metric-sub tabular">
           {{ fritz.internet?.uptimeSeconds ? formatUptime(fritz.internet.uptimeSeconds) : "–" }}
@@ -203,7 +203,7 @@ function formatWatts(val: number | null): string {
       </div>
 
       <div class="metric-box">
-        <div class="metric-label">Durchsatz aktuell</div>
+        <div class="metric-label">Current throughput</div>
         <div class="metric-value tabular">
           {{
             fritz.latestThroughput
@@ -222,12 +222,12 @@ function formatWatts(val: number | null): string {
       </div>
 
       <div class="metric-box">
-        <div class="metric-label">Heimnetz</div>
+        <div class="metric-label">Home network</div>
         <div class="metric-value tabular">
-          {{ fritz.hosts.length > 0 ? `${fritz.activeHostCount} aktiv` : "–" }}
+          {{ fritz.hosts.length > 0 ? `${fritz.activeHostCount} active` : "–" }}
         </div>
         <div class="metric-sub tabular">
-          {{ fritz.hosts.length }} bekannte Geräte
+          {{ fritz.hosts.length }} known device{{ fritz.hosts.length === 1 ? "" : "s" }}
         </div>
       </div>
 
@@ -241,7 +241,7 @@ function formatWatts(val: number | null): string {
             v-if="fritz.system?.updateInfo.upgradeAvailable"
             class="status-tag warn"
           >
-            Update verfügbar
+            Update available
           </span>
           <span v-else class="tabular">
             FRITZ!OS {{ fritz.system?.deviceInfo.softwareVersion || "–" }}
@@ -255,7 +255,7 @@ function formatWatts(val: number | null): string {
       <!-- Live Throughput & Today Volume -->
       <section class="panel" aria-labelledby="ov-throughput">
         <div class="panel-header">
-          <h2 id="ov-throughput">Datendurchsatz & Volumen</h2>
+          <h2 id="ov-throughput">Data throughput & usage</h2>
           <button type="button" class="small" @click="emit('navigate', 'internet')">
             Details
           </button>
@@ -266,11 +266,11 @@ function formatWatts(val: number | null): string {
             <div class="chart-legend" style="margin-bottom: 0">
               <span class="legend-item tabular">
                 <span class="legend-swatch down" aria-hidden="true"></span>
-                Down: {{ formatByteRateAsMbit(fritz.latestThroughput.downstreamBytesPerSec) }}
+                Download: {{ formatByteRateAsMbit(fritz.latestThroughput.downstreamBytesPerSec) }}
               </span>
               <span class="legend-item tabular">
                 <span class="legend-swatch up" aria-hidden="true"></span>
-                Up: {{ formatByteRateAsMbit(fritz.latestThroughput.upstreamBytesPerSec) }}
+                Upload: {{ formatByteRateAsMbit(fritz.latestThroughput.upstreamBytesPerSec) }}
               </span>
             </div>
             <span class="field-hint tabular">max. {{ sparkline.maxLabel }}</span>
@@ -282,7 +282,7 @@ function formatWatts(val: number | null): string {
             viewBox="0 0 420 92"
             preserveAspectRatio="none"
             role="img"
-            aria-label="Live-Durchsatz"
+            aria-label="Live throughput"
           >
             <polyline
               fill="none"
@@ -300,15 +300,15 @@ function formatWatts(val: number | null): string {
 
           <dl class="overview-kv tabular">
             <div>
-              <dt>Volumen (24 Std.)</dt>
+              <dt>Usage (24 hours)</dt>
               <dd v-if="fritz.volumeData && fritz.volumeData.points.length > 0">
                 ↓ {{ formatTotalBytes(fritz.volumeData.totalDownBytes) }} /
                 ↑ {{ formatTotalBytes(fritz.volumeData.totalUpBytes) }}
               </dd>
-              <dd v-else>Wird erfasst...</dd>
+              <dd v-else>Collecting data...</dd>
             </div>
             <div>
-              <dt>Seit Einwahl</dt>
+              <dt>Since connection</dt>
               <dd>
                 ↓ {{ formatTotalBytes(fritz.latestThroughput.totalBytesReceived) }} /
                 ↑ {{ formatTotalBytes(fritz.latestThroughput.totalBytesSent) }}
@@ -316,13 +316,13 @@ function formatWatts(val: number | null): string {
             </div>
           </dl>
         </template>
-        <p v-else class="empty-state">Warte auf Live-Messwerte...</p>
+        <p v-else class="empty-state">Waiting for live measurements...</p>
       </section>
 
       <!-- External Addresses & Line -->
       <section class="panel" aria-labelledby="ov-addresses">
         <div class="panel-header">
-          <h2 id="ov-addresses">Adressen & Leitung</h2>
+          <h2 id="ov-addresses">Addresses & line</h2>
           <button type="button" class="small" @click="emit('navigate', 'internet')">
             Internet
           </button>
@@ -330,46 +330,46 @@ function formatWatts(val: number | null): string {
 
         <dl v-if="fritz.internet" class="overview-kv tabular">
           <div>
-            <dt>Externe IPv4</dt>
+            <dt>External IPv4</dt>
             <dd class="overview-copy-val">
-              <span class="ip-value">{{ fritz.internet.externalIp || "Nicht zugewiesen" }}</span>
+              <span>{{ fritz.internet.externalIp || "Not assigned" }}</span>
               <button
                 v-if="fritz.internet.externalIp"
                 type="button"
                 class="copy-btn"
                 @click="copyValue('ov-ipv4', fritz.internet.externalIp)"
               >
-                {{ copiedField === "ov-ipv4" ? "Kopiert" : "Kopieren" }}
+                {{ copiedField === "ov-ipv4" ? "Copied" : "Copy" }}
               </button>
             </dd>
           </div>
           <div>
-            <dt>Externe IPv6</dt>
+            <dt>External IPv6</dt>
             <dd class="overview-copy-val">
-              <span class="ip-value">{{ fritz.internet.externalIpv6 || "Nicht zugewiesen" }}</span>
+              <span class="metric-value-mono">{{ fritz.internet.externalIpv6 || "Not assigned" }}</span>
               <button
                 v-if="fritz.internet.externalIpv6"
                 type="button"
                 class="copy-btn"
                 @click="copyValue('ov-ipv6', fritz.internet.externalIpv6)"
               >
-                {{ copiedField === "ov-ipv6" ? "Kopiert" : "Kopieren" }}
+                {{ copiedField === "ov-ipv6" ? "Copied" : "Copy" }}
               </button>
             </dd>
           </div>
           <div v-if="fritz.internet.ipv6Prefix">
-            <dt>IPv6-Präfix</dt>
-            <dd class="ip-value">{{ fritz.internet.ipv6Prefix }}</dd>
+            <dt>IPv6 prefix</dt>
+            <dd class="metric-value-mono">{{ fritz.internet.ipv6Prefix }}</dd>
           </div>
           <div>
-            <dt>Leitungskapazität</dt>
+            <dt>Line capacity</dt>
             <dd>
               ↓ {{ formatBitRate(fritz.internet.maxDownstreamBps) }} /
               ↑ {{ formatBitRate(fritz.internet.maxUpstreamBps) }}
             </dd>
           </div>
         </dl>
-        <p v-else class="empty-state">Verbindungsdaten werden geladen...</p>
+        <p v-else class="empty-state">Loading connection settings...</p>
       </section>
 
       <!-- Smart Home Quick Controls -->
@@ -380,17 +380,17 @@ function formatWatts(val: number | null): string {
           </div>
           <div class="overview-header-actions">
             <span v-if="totalSmartPowerWatts !== null" class="status-tag neutral tabular">
-              Gesamt: {{ formatWatts(totalSmartPowerWatts) }}
+              Total: {{ formatWatts(totalSmartPowerWatts) }}
             </span>
             <button type="button" class="small" @click="emit('navigate', 'smarthome')">
-              Alle
+              All
             </button>
           </div>
         </div>
 
         <div v-if="fritz.smartError" class="notice error">{{ fritz.smartError }}</div>
         <p v-else-if="fritz.smartDevices.length === 0" class="empty-state">
-          {{ fritz.smartLoading ? "Smart-Home-Geräte werden geladen..." : "Keine Smart-Home-Geräte gefunden." }}
+          {{ fritz.smartLoading ? "Loading smart home devices..." : "No smart home devices found." }}
         </p>
         <div v-else class="overview-list">
           <div
@@ -420,42 +420,43 @@ function formatWatts(val: number | null): string {
                 :disabled="!dev.present || dev.switchLocked || fritz.switchingAin === dev.ain"
                 @click="fritz.toggleSmartSwitch(dev.ain, !dev.switchOn)"
               >
-                {{ dev.switchOn ? "An" : "Aus" }}
+                {{ dev.switchOn ? "On" : "Off" }}
               </button>
               <span v-else class="status-tag" :class="dev.present ? 'ok' : 'neutral'">
-                {{ dev.present ? "Aktiv" : "Offline" }}
+                {{ dev.present ? "Active" : "Offline" }}
               </span>
             </div>
           </div>
         </div>
       </section>
 
-      <!-- Telephony & Answering Machine -->
+      <!-- Telephony & Answering machine -->
       <section class="panel" aria-labelledby="ov-telephony">
         <div class="panel-header">
-          <h2 id="ov-telephony">Telefonie & AB</h2>
+          <h2 id="ov-telephony">Telephony & voicemail</h2>
           <div class="overview-header-actions">
             <span
               v-if="telephony.unreadTamCount > 0"
               class="status-tag warn tabular"
             >
-              {{ telephony.unreadTamCount }} neue AB
+              {{ telephony.unreadTamCount }} unread voicemail
+              message{{ telephony.unreadTamCount === 1 ? "" : "s" }}
             </span>
             <span
               class="status-tag"
               :class="telephony.callmonitorStatus.connected ? 'ok' : 'neutral'"
             >
-              {{ telephony.callmonitorStatus.connected ? "CallMonitor aktiv" : "CallMonitor aus" }}
+              {{ telephony.callmonitorStatus.connected ? "Call monitoring active" : "Call monitoring inactive" }}
             </span>
             <button type="button" class="small" @click="emit('navigate', 'telephony')">
-              Telefonie
+              Telephony
             </button>
           </div>
         </div>
 
         <div v-if="telephony.callsError" class="notice error">{{ telephony.callsError }}</div>
         <p v-else-if="recentCalls.length === 0" class="empty-state">
-          {{ telephony.callsLoading ? "Anrufliste wird geladen..." : "Keine aktuellen Anrufe." }}
+          {{ telephony.callsLoading ? "Loading call history..." : "No recent calls." }}
         </p>
         <div v-else class="overview-list">
           <div
